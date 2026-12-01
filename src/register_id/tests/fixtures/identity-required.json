@@ -4,15 +4,9 @@
   "fullName",
   "dateOfBirth",
   "gender",
-  "phone",
-  "email",
   "addressLine1",
-  "addressLine2",
-  "addressLine3",
   "region",
   "province",
   "city",
-  "zone",
-  "postalCode",
-  "referenceIdentityNumber"
+  "zone"
 ]

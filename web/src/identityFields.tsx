@@ -1,15 +1,16 @@
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL =
+  /^[A-Za-z0-9_\-]+(\.[A-Za-z0-9_]+)*@[A-Za-z0-9_-]+(\.[A-Za-z0-9_]+)*(\.[a-zA-Z]{2,})$/;
 
-// Rules from MOSIP's identity schema (mosip-data v1.2.0.1 identity_schema validators). The real ID
-// Repository rejects values that break them (KER-IOV-004), so the portal checks them before submit.
+// Rules from MOSIP's identity schema (Sandbox Kit schema 0.1). The real ID Repository
+// rejects values that break them, so the portal checks them before submit.
 const RULES: Partial<Record<string, { test: RegExp; hint: string }>> = {
   fullName: { test: /^.{3,50}$/, hint: "Use 3 to 50 characters." },
   phone: { test: /^\+?\d{10}$/, hint: "Use exactly 10 digits, for example 0812345678. No spaces or country code." },
   referenceIdentityNumber: { test: /^\d{10,30}$/, hint: "Use 10 to 30 digits, numbers only." },
   postalCode: { test: /^([A-Za-z0-9]{5}|NA)$/, hint: "Use 5 letters or digits, or NA." },
   addressLine1: { test: /^.{0,50}$/, hint: "Use at most 50 characters." },
-  addressLine2: { test: /^.{0,50}$/, hint: "Use at most 50 characters." },
-  addressLine3: { test: /^.{0,50}$/, hint: "Use at most 50 characters." },
+  addressLine2: { test: /^.{3,50}$/, hint: "Use 3 to 50 characters, or leave this line blank." },
+  addressLine3: { test: /^.{3,50}$/, hint: "Use 3 to 50 characters, or leave this line blank." },
   city: { test: /^.{0,50}$/, hint: "Use at most 50 characters." },
   province: { test: /^.{0,50}$/, hint: "Use at most 50 characters." },
   region: { test: /^.{0,50}$/, hint: "Use at most 50 characters." },
@@ -60,7 +61,7 @@ type FieldMeta = {
 };
 
 export const fieldMeta: Record<CitizenField, FieldMeta> = {
-  fullName: { label: "Full name", optional: false, input: "text", autoComplete: "name", maxLength: 128 },
+  fullName: { label: "Full name", optional: false, input: "text", autoComplete: "name", maxLength: 50 },
   dateOfBirth: { label: "Date of birth", optional: false, input: "date", autoComplete: "bday" },
   gender: { label: "Gender", optional: false, input: "text" },
   email: { label: "Email", optional: false, input: "email", autoComplete: "email", maxLength: 128 },
@@ -76,30 +77,37 @@ export const fieldMeta: Record<CitizenField, FieldMeta> = {
     optional: false,
     input: "text",
     autoComplete: "address-line1",
-    maxLength: 128,
+    maxLength: 50,
   },
   addressLine2: {
     label: "Address line 2",
     optional: true,
     input: "text",
     autoComplete: "address-line2",
-    maxLength: 128,
+    maxLength: 50,
   },
   addressLine3: {
     label: "Address line 3",
     optional: true,
     input: "text",
     autoComplete: "address-line3",
-    maxLength: 128,
+    maxLength: 50,
   },
-  city: { label: "City", optional: false, input: "text", autoComplete: "address-level2", maxLength: 64 },
+  city: { label: "City", optional: false, input: "text", autoComplete: "address-level2", maxLength: 50 },
   zone: { label: "Zone / township", optional: false, input: "text", maxLength: 32 },
-  province: { label: "Province / state", optional: false, input: "text", autoComplete: "address-level1", maxLength: 64 },
-  region: { label: "Region", optional: false, input: "text", maxLength: 64 },
+  province: { label: "Province / state", optional: false, input: "text", autoComplete: "address-level1", maxLength: 50 },
+  region: { label: "Region", optional: false, input: "text", maxLength: 50 },
   postalCode: { label: "Postal code", optional: false, input: "text", autoComplete: "postal-code", maxLength: 16 },
 };
 
 const genders = ["Female", "Male", "Another", "Prefer not to say"] as const;
+
+function todayIsoDate() {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
 
 export function isCitizenField(value: string): value is CitizenField {
   return (citizenFields as readonly string[]).includes(value);
@@ -118,9 +126,16 @@ export function emailOk(email: string) {
   return filled(email) && !emailInvalid(email);
 }
 
+export function dateOfBirthInvalid(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  return trimmed > todayIsoDate();
+}
+
 export function fieldOk(field: CitizenField, value: string) {
   if (fieldProblem(field, value)) return false;
   if (field === "email") return emailOk(value);
+  if (field === "dateOfBirth") return filled(value) && !dateOfBirthInvalid(value);
   if (fieldMeta[field].optional) return true;
   return filled(value);
 }
@@ -155,7 +170,10 @@ export function IdentityField({
 }) {
   const meta = fieldMeta[field];
   const problem = fieldProblem(field, value);
-  const invalid = problem !== null;
+  const invalid =
+    problem !== null ||
+    (field === "email" && emailInvalid(value)) ||
+    (field === "dateOfBirth" && dateOfBirthInvalid(value));
   const label = meta.optional ? `${meta.label} (optional)` : meta.label;
 
   return (
@@ -175,8 +193,9 @@ export function IdentityField({
           value={value}
           autoComplete={meta.autoComplete}
           maxLength={meta.maxLength}
+          max={field === "dateOfBirth" ? todayIsoDate() : undefined}
           aria-invalid={invalid || undefined}
-          aria-describedby={invalid ? `hint-${field}` : undefined}
+          aria-describedby={problem ? `hint-${field}` : undefined}
           onChange={(event) => onChange(event.target.value)}
         />
       )}

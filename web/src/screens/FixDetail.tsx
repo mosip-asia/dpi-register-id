@@ -1,7 +1,14 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { useFlow } from "../flow";
-import { emailInvalid, fieldMeta, fieldOk, IdentityField, isCitizenField } from "../identityFields";
+import {
+  dateOfBirthInvalid,
+  emailInvalid,
+  fieldMeta,
+  fieldOk,
+  IdentityField,
+  isCitizenField,
+} from "../identityFields";
 import { Frame } from "../ui";
 
 export function FixDetail() {
@@ -41,6 +48,11 @@ export function FixDetail() {
         {field === "dateOfBirth" && value.trim() === "" ? (
           <p className="note" role="alert">
             The date looks empty.
+          </p>
+        ) : null}
+        {field === "dateOfBirth" && dateOfBirthInvalid(value) ? (
+          <p className="note" role="alert">
+            Choose a date that is not in the future.
           </p>
         ) : null}
         {field === "email" && emailInvalid(value) ? (

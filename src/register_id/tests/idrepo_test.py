@@ -229,7 +229,7 @@ def test_posted_identity_fields_round_trip():
     body = plain.json()["response"]["identity"]
     names = set(required)
     assert [key for key in body if key in names] == required
-    assert body["IDSchemaVersion"] == 1.1
+    assert body["IDSchemaVersion"] == 0.1
     assert body["dateOfBirth"] == "1990/12/10"
     assert body["gender"] == [{"language": "eng", "value": "Female"}]
     assert body["phone"] == "0812345678"

@@ -1,6 +1,7 @@
-"""MOSIP identity document fields for a Kit enrolment.
+"""MOSIP identity document fields for Sandbox Kit enrolment.
 
-The pinned identity schema is the sixteen demographic fields below.
+Field names match MOSIP's default identity schema (version 0.1). Blank optional
+values are omitted so MOSIP does not pattern-check empty strings.
 ``individualBiometrics`` is a document, not one of these fields.
 """
 
@@ -8,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-# Order matches the Kit identity schema pinned in tests/fixtures/identity-required.json.
+# Emission order when every optional value is present. Kit Masterdata schema 0.1.
 IDENTITY_FIELDS: tuple[str, ...] = (
     "IDSchemaVersion",
     "UIN",
@@ -28,6 +29,20 @@ IDENTITY_FIELDS: tuple[str, ...] = (
     "referenceIdentityNumber",
 )
 
+# Kit mosip.kernel.idobjectvalidator.mandatory-attributes.id-repository.new-registration
+MANDATORY_IDENTITY_FIELDS: tuple[str, ...] = (
+    "IDSchemaVersion",
+    "UIN",
+    "fullName",
+    "dateOfBirth",
+    "gender",
+    "addressLine1",
+    "region",
+    "province",
+    "city",
+    "zone",
+)
+
 _LANGUAGE_FIELDS = frozenset(
     {
         "fullName",
@@ -42,7 +57,7 @@ _LANGUAGE_FIELDS = frozenset(
     }
 )
 
-SCHEMA_VERSION = 1.1
+SCHEMA_VERSION = 0.1
 
 
 def _language(value: str) -> list[dict[str, str]]:
@@ -75,7 +90,7 @@ def build_identity(
     postal_code: str = "",
     reference_identity_number: str = "",
 ) -> dict[str, Any]:
-    """Return an identity object whose keys are exactly ``IDENTITY_FIELDS``."""
+    """Return an identity object. Empty optional values are left out."""
     raw: dict[str, str] = {
         "UIN": uin,
         "fullName": full_name,
@@ -98,5 +113,7 @@ def build_identity(
         if field == "IDSchemaVersion":
             continue
         value = raw[field]
+        if not value and field not in MANDATORY_IDENTITY_FIELDS:
+            continue
         identity[field] = _language(value) if field in _LANGUAGE_FIELDS else value
     return identity
