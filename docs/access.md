@@ -114,6 +114,6 @@ These do not check a role. Enrolment and password setup still require a single-u
 | `GET /api/login/callback` | Keycloak `code` and `state` | Sets the citizen session cookie. |
 | `GET /api/desk/login/start` | `return_to` is `/desk` or `/admin` | Redirect to staff Keycloak login. |
 | `GET /api/desk/login/callback` | Keycloak `code` and `state`, and realm role `officer` or `admin` | Sets the desk cookie and redirects to `/desk` or `/admin`. |
-| `POST /api/desk/logout` | None | Deletes the desk session and clears the desk cookie. |
+| `POST /api/desk/logout` | Optional `return_to` of `/desk` or `/admin` | Deletes the desk session, clears the desk cookie, and returns a Keycloak logout URL. Keycloak sends the browser back to the desk login callback, which is already registered on the client. |
 
 `GET /`, `GET /lab`, `GET /example/{id}`, and the portal paths serve HTML. They do not read or change an identity.

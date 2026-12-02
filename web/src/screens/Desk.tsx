@@ -1,5 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import {
   deleteSavedFace,
   getCitizen,
@@ -20,8 +19,10 @@ import {
 import {
   StaffChrome,
   StaffSignIn,
+  PageBar,
   ReasonField,
   emailOk,
+  usePagedRows,
   formatScore,
   formatWhen,
   reasonOk,
@@ -56,6 +57,8 @@ export function Desk() {
   const [reportsVersion, setReportsVersion] = useState(0);
   const [reportReasons, setReportReasons] = useState<Record<string, string>>({});
   const [reportNotes, setReportNotes] = useState<Record<string, string>>({});
+  const openedFromUrl = useRef(false);
+  const checkPages = usePagedRows(checks);
 
   useEffect(() => {
     if (!staff.session) return;
@@ -77,9 +80,20 @@ export function Desk() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [staff.session, reportsVersion]);
 
+  useEffect(() => {
+    if (!staff.session || openedFromUrl.current) return;
+    const uin = new URLSearchParams(window.location.search).get("uin")?.trim() ?? "";
+    if (!uin) return;
+    openedFromUrl.current = true;
+    void openPerson(uin);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [staff.session]);
+
   async function openPerson(uin: string) {
     await staff.run("person", async () => {
       setFaceNote(null);
+      setAuditUin(uin);
+      checkPages.setPage(0);
       const record = await getCitizen(uin);
       setPerson(record);
       setFullName(record.fullName);
@@ -115,21 +129,16 @@ export function Desk() {
   return (
     <StaffChrome
       title="Officer desk"
-      lede="One person at a time. Every change needs a short reason."
+      lede="Search or open a report, then work that one record."
       role={staff.normalizedRole}
       actor={staff.session.actor}
       error={staff.error}
       onSignOut={staff.signOut}
-      aside={
-        staff.canManage ? (
-          <p>
-            Staff and global checks live on the <Link to="/admin">admin console</Link>.
-          </p>
-        ) : (
-          <p>Use this desk to correct a record, lock an ID, or clear a report.</p>
-        )
-      }
     >
+      <div className="desk-layout">
+        <div className="desk-side">
+          <section className="desk-panel" aria-labelledby="find-heading">
+            <h2 id="find-heading">Find a person</h2>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -187,8 +196,11 @@ export function Desk() {
         </p>
       ) : null}
 
+          </section>
+        </div>
+        <div className="desk-main">
       {person ? (
-        <section>
+        <section className="desk-panel desk-case">
           <h2>{person.fullName || "Person"}</h2>
           <div className="facts">
             <p>
@@ -208,9 +220,13 @@ export function Desk() {
             ) : null}
           </div>
 
+          <h2>
+            Checks <span className="desk-count">{checks.length}</span>
+          </h2>
           {checks.length === 0 ? (
             <p>No identity checks for this person.</p>
           ) : (
+            <>
             <div className="table-scroll">
               <table className="data">
                 <thead>
@@ -227,8 +243,8 @@ export function Desk() {
                   </tr>
                 </thead>
                 <tbody>
-                  {checks.map((check, index) => (
-                    <tr key={check.checkId ?? `${check.when ?? "check"}-${index}`}>
+                  {checkPages.rows.map((check, index) => (
+                    <tr key={check.checkId ?? `${check.when ?? "check"}-${checkPages.start + index}`}>
                       <td>{formatWhen(check.when)}</td>
                       <td>{check.result ?? ""}</td>
                       <td>{yesNo(check.livenessPassed)}</td>
@@ -243,6 +259,15 @@ export function Desk() {
                 </tbody>
               </table>
             </div>
+            <PageBar
+              page={checkPages.page}
+              pages={checkPages.pages}
+              total={checkPages.total}
+              start={checkPages.start}
+              count={checkPages.rows.length}
+              onPage={checkPages.setPage}
+            />
+            </>
           )}
 
           {staff.canCorrect ? (
@@ -417,9 +442,14 @@ export function Desk() {
             </form>
           ) : null}
         </section>
-      ) : null}
+      ) : (
+        <section className="desk-panel desk-empty">
+          <h2>No case open</h2>
+          <p>Search for a name, email, or registration number. A report can open that person here.</p>
+        </section>
+      )}
 
-      <section>
+      <section className="desk-panel">
         <h2>Activity log</h2>
         <form
           onSubmit={(event) => {
@@ -511,8 +541,11 @@ export function Desk() {
         ) : null}
       </section>
 
-      <section>
-        <h2>Reports</h2>
+        </div>
+      <section className="desk-panel desk-queue">
+        <h2>
+          Reports <span className="desk-count">{reportsLoaded ? reports.length : "…"}</span>
+        </h2>
         {!reportsLoaded ? (
           <p className="status" role="status">
             Loading reports…
@@ -561,6 +594,15 @@ export function Desk() {
                     <p className="callout">{reportNotes[report.checkId]}</p>
                   ) : null}
                   <div className="actions">
+                    {report.uin ? (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => void openPerson(report.uin as string)}
+                      >
+                        Show this person
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="secondary"
@@ -621,6 +663,7 @@ export function Desk() {
           </ul>
         )}
       </section>
+      </div>
     </StaffChrome>
   );
 }

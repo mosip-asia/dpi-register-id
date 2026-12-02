@@ -25,6 +25,8 @@ CLIENT_SECRET = "keycloak-client-secret-do-not-leak"
 @pytest.fixture(autouse=True)
 def _isolated_oidc(monkeypatch):
     monkeypatch.setenv("KEYCLOAK_URL", "http://keycloak.test/auth")
+    monkeypatch.setenv("KEYCLOAK_PUBLIC_URL", "http://keycloak.test/auth")
+    monkeypatch.setenv("KEYCLOAK_INTERNAL_URL", "http://keycloak.test/auth")
     monkeypatch.setenv("KEYCLOAK_REALM", "mosip")
     monkeypatch.setenv("KEYCLOAK_OIDC_CLIENT_ID", "register-id-public")
     monkeypatch.setenv("KEYCLOAK_OIDC_REDIRECT_URI", "http://localhost:8000/api/login/callback")
@@ -419,6 +421,7 @@ def test_desk_start_uses_desk_redirect_and_safe_return():
     assert query["client_id"] == "register-id-public"
     assert query["redirect_uri"] == "http://localhost:8000/api/desk/login/callback"
     assert query["code_challenge_method"] == "S256"
+    assert query["prompt"] == "login"
     unsafe = _desk_start_query("https://evil.example/phish")
     assert unsafe["state"] != query["state"]
 
@@ -434,11 +437,12 @@ def test_desk_callback_sets_cookie_and_authorizes_citizens(monkeypatch):
             "realm_access": {"roles": ["officer", "offline_access"]},
         }
     )
+    id_token = _jwt({"sub": "officer-sub", "email": "officer.desk@register.test"})
     captured = _desk_callback(
         query,
         {
             "access_token": access,
-            "id_token": _jwt({"sub": "officer-sub", "email": "officer.desk@register.test"}),
+            "id_token": id_token,
             "expires_in": 120,
         },
     )
@@ -456,7 +460,10 @@ def test_desk_callback_sets_cookie_and_authorizes_citizens(monkeypatch):
         "subject": "officer-sub",
         "email": "officer.desk@register.test",
         "role": "officer",
+        "return_to": "/admin",
     }
+    assert id_token not in stored.values()
+    assert access not in stored.values()
 
     session = client.get("/api/desk/session")
     assert session.status_code == 200
@@ -465,9 +472,78 @@ def test_desk_callback_sets_cookie_and_authorizes_citizens(monkeypatch):
     denied = client.get("/api/staff")
     assert denied.status_code == 403
 
-    logout = client.post("/api/desk/logout")
+    logout = client.post("/api/desk/logout", params={"return_to": "/admin"})
     assert logout.status_code == 200
+    end_session = urlparse(logout.json()["endSession"])
+    end_query = {key: values[0] for key, values in parse_qs(end_session.query).items()}
+    assert end_session.path == "/auth/realms/mosip/protocol/openid-connect/logout"
+    assert end_query["client_id"] == "register-id-public"
+    assert end_query["post_logout_redirect_uri"] == "http://localhost:8000/api/desk/login/callback"
+    assert "id_token_hint" not in end_query
+    assert any(
+        "register_id_desk_return" in cookie and "/admin" in cookie
+        for cookie in logout.headers.get_list("set-cookie")
+    )
+    returned = client.get("/api/desk/login/callback", follow_redirects=False)
+    assert returned.status_code == 302
+    assert returned.headers["location"] == "/admin"
+    assert id_token not in logout.json()["endSession"]
+    assert access not in logout.json()["endSession"]
     assert client.get("/api/desk/session").status_code == 401
+
+    again = client.get(
+        "/api/desk/login/callback",
+        params={"code": "second-code", "state": query["state"]},
+        follow_redirects=False,
+    )
+    assert again.status_code == 302
+    assert again.headers["location"] == "/desk?notice=expired"
+
+
+def test_repeat_desk_callback_returns_to_the_stored_path():
+    query = _desk_start_query("/desk")
+    access = _jwt(
+        {
+            "sub": "admin-sub",
+            "email": "admin@register.test",
+            "realm_access": {"roles": ["admin"]},
+        }
+    )
+    _desk_callback(
+        query,
+        {"access_token": access, "id_token": _jwt({"sub": "admin-sub"}), "expires_in": 90},
+    )
+    again = client.get(
+        "/api/desk/login/callback",
+        params={"code": "second-code", "state": query["state"]},
+        follow_redirects=False,
+    )
+    assert again.status_code == 302
+    assert again.headers["location"] == "/desk"
+    assert "set-cookie" not in {key.lower() for key in again.headers}
+
+    officer = _desk_start_query("/admin")
+    _desk_callback(
+        officer,
+        {
+            "access_token": _jwt(
+                {
+                    "sub": "officer-sub",
+                    "email": "officer@register.test",
+                    "realm_access": {"roles": ["officer"]},
+                }
+            ),
+            "id_token": _jwt({"sub": "officer-sub"}),
+            "expires_in": 90,
+        },
+    )
+    officer_again = client.get(
+        "/api/desk/login/callback",
+        params={"code": "second-code", "state": officer["state"]},
+        follow_redirects=False,
+    )
+    assert officer_again.status_code == 302
+    assert officer_again.headers["location"] == "/admin"
 
 
 def test_desk_callback_requires_officer_or_admin_role():
@@ -483,8 +559,10 @@ def test_desk_callback_requires_officer_or_admin_role():
         query,
         {"access_token": access, "id_token": _jwt({"sub": "citizen-sub"}), "expires_in": 90},
     )
-    assert captured["response"].status_code == 502
-    assert DESK_SESSION_COOKIE_NAME not in captured["response"].headers.get("set-cookie", "")
+    response = captured["response"]
+    assert response.status_code == 302
+    assert response.headers["location"] == "/desk?notice=role"
+    assert DESK_SESSION_COOKIE_NAME not in response.headers.get("set-cookie", "")
 
 
 def test_desk_prefers_admin_when_both_roles_present():

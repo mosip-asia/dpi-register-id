@@ -4,8 +4,11 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from register_id.oidc import (
+    DESK_RETURN_COOKIE_NAME,
+    DESK_RETURN_MAX_AGE,
     DESK_SESSION_COOKIE_NAME,
     SESSION_COOKIE_NAME,
+    DeskCallbackError,
     OidcConfigError,
     OidcError,
     OidcExchangeError,
@@ -14,12 +17,12 @@ from register_id.oidc import (
     begin_authorization,
     begin_desk_authorization,
     cookie_secure,
-    destroy_desk_session,
-    destroy_session,
+    end_desk_session,
     establish_desk_session,
     establish_session,
     load_desk_session,
     load_session,
+    destroy_session,
 )
 
 router = APIRouter(prefix="/api", tags=["oidc"])
@@ -81,6 +84,28 @@ def _clear_desk_cookie(response: JSONResponse) -> None:
     )
 
 
+def _set_return_cookie(response: JSONResponse, return_to: str) -> None:
+    response.set_cookie(
+        key=DESK_RETURN_COOKIE_NAME,
+        value=return_to,
+        max_age=DESK_RETURN_MAX_AGE,
+        httponly=True,
+        secure=cookie_secure(),
+        samesite="lax",
+        path="/",
+    )
+
+
+def _clear_return_cookie(response: RedirectResponse) -> None:
+    response.delete_cookie(
+        key=DESK_RETURN_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        secure=cookie_secure(),
+        samesite="lax",
+    )
+
+
 @router.get("/login/start")
 def login_start():
     """Redirect the browser to the Keycloak authorization endpoint."""
@@ -101,29 +126,53 @@ def desk_login_start(return_to: str = "/desk"):
     return RedirectResponse(authorization_url, status_code=302)
 
 
+def _desk_redirect(target: str) -> RedirectResponse:
+    response = RedirectResponse(target, status_code=302)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @router.get("/desk/login/callback")
-def desk_login_callback(code: str = "", state: str = ""):
+def desk_login_callback(request: Request, code: str = "", state: str = "", error: str = ""):
     """Exchange the staff code, set the desk cookie, and return to /desk or /admin."""
+    if not code:
+        remembered = request.cookies.get(DESK_RETURN_COOKIE_NAME)
+        target = remembered if remembered in {"/desk", "/admin"} else "/desk"
+        response = _desk_redirect("/desk?notice=failed" if error else target)
+        _clear_return_cookie(response)
+        return response
     try:
         result = establish_desk_session(code, state)
+    except DeskCallbackError as exc:
+        if exc.notice == "expired":
+            try:
+                view = load_desk_session(request.cookies.get(DESK_SESSION_COOKIE_NAME))
+            except OidcError:
+                view = None
+            if view is not None:
+                return _desk_redirect(view["return_to"])
+        return _desk_redirect(f"{exc.return_to}?notice={exc.notice}")
     except OidcError as exc:
         raise _http_error(exc) from exc
-    response = RedirectResponse(result.return_to, status_code=302)
-    response.headers["Cache-Control"] = "no-store"
+    response = _desk_redirect(result.return_to)
     _set_desk_cookie(response, result.session_id, result.max_age)
     return response
 
 
 @router.post("/desk/logout")
-def desk_logout(request: Request):
-    """Delete the desk session and clear the desk cookie."""
+def desk_logout(request: Request, return_to: str = "/desk"):
+    """Delete the desk session, clear the cookie, and point the browser at Keycloak logout."""
     try:
-        destroy_desk_session(request.cookies.get(DESK_SESSION_COOKIE_NAME))
+        end_session, back = end_desk_session(request.cookies.get(DESK_SESSION_COOKIE_NAME), return_to)
     except OidcError as exc:
         raise _http_error(exc) from exc
-    response = JSONResponse({"status": "logged_out"})
+    body: dict[str, str] = {"status": "logged_out"}
+    if end_session:
+        body["endSession"] = end_session
+    response = JSONResponse(body)
     response.headers["Cache-Control"] = "no-store"
     _clear_desk_cookie(response)
+    _set_return_cookie(response, back)
     return response
 
 

@@ -11,8 +11,10 @@ import {
 } from "../api";
 import { CopyValue } from "../ui";
 import {
+  PageBar,
   ReasonField,
   StaffChrome,
+  usePagedRows,
   StaffSignIn,
   emailOk,
   formatWhen,
@@ -33,6 +35,7 @@ export function Admin() {
   const [issuedToken, setIssuedToken] = useState<string | null>(null);
   const [rowReasons, setRowReasons] = useState<Record<string, string>>({});
   const [rowRoles, setRowRoles] = useState<Record<string, "officer" | "admin">>({});
+  const checkPages = usePagedRows(allChecks);
 
   useEffect(() => {
     if (!staff.session || !staff.canManage) return;
@@ -113,7 +116,8 @@ export function Admin() {
         </p>
       }
     >
-      <section>
+      <div className="admin-board">
+      <section className="desk-panel">
         <h2>Staff</h2>
         <p>
           New staff sign in with Keycloak using their email as the username. Give them the matching
@@ -280,8 +284,10 @@ export function Admin() {
         )}
       </section>
 
-      <section>
-        <h2>All checks</h2>
+      <section className="desk-panel">
+        <h2>
+          All checks <span className="desk-count">{listsLoaded ? allChecks.length : "…"}</span>
+        </h2>
         {!listsLoaded ? (
           <p className="status" role="status">
             Loading checks…
@@ -289,6 +295,7 @@ export function Admin() {
         ) : allChecks.length === 0 ? (
           <p>No checks yet.</p>
         ) : (
+          <>
           <div className="table-scroll">
             <table className="data">
               <thead>
@@ -302,7 +309,7 @@ export function Admin() {
                 </tr>
               </thead>
               <tbody>
-                {allChecks.map((check, index) => (
+                {checkPages.rows.map((check, index) => (
                   <tr key={check.checkId ?? `${check.uin ?? "uin"}-${check.when ?? index}`}>
                     <td className="uin">{check.uin ?? ""}</td>
                     <td>{formatWhen(check.when)}</td>
@@ -311,9 +318,9 @@ export function Admin() {
                     <td>{check.network ?? ""}</td>
                     <td>
                       {check.uin ? (
-                        <Link className="quiet" to="/desk">
+                        <a className="quiet" href={`/desk?uin=${encodeURIComponent(check.uin)}`}>
                           Open on desk
-                        </Link>
+                        </a>
                       ) : null}
                     </td>
                   </tr>
@@ -321,8 +328,18 @@ export function Admin() {
               </tbody>
             </table>
           </div>
+          <PageBar
+            page={checkPages.page}
+            pages={checkPages.pages}
+            total={checkPages.total}
+            start={checkPages.start}
+            count={checkPages.rows.length}
+            onPage={checkPages.setPage}
+          />
+          </>
         )}
       </section>
+      </div>
     </StaffChrome>
   );
 }

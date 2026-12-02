@@ -76,7 +76,8 @@ services:
       MOSIP_IDREPO_BASE_URL: "http://idrepo:8080"
       MOSIP_IDGENERATOR_BASE_URL: "http://idrepo:8080"
       KEYCLOAK_URL: "http://keycloak:8080"
-      KEYCLOAK_PUBLIC_URL: "http://localhost:8080/auth"
+      # Browser host. This Keycloak 24 container has no /auth prefix.
+      KEYCLOAK_PUBLIC_URL: "http://localhost:8080"
       KEYCLOAK_INTERNAL_URL: "http://keycloak:8080"
       KEYCLOAK_REALM: ${KEYCLOAK_REALM}
     depends_on:

@@ -10,8 +10,10 @@ access token is read for claims during the exchange and is not written
 to the login store. HTTP responses never include that token.
 
 Staff desk and admin use the same PKCE exchange on a separate redirect and
-cookie. The desk session stores subject, email (preferred username), and
-the realm role ``officer`` or ``admin``. Keycloak's access token is not kept.
+cookie. The desk session stores subject, email (preferred username), the
+realm role ``officer`` or ``admin``, and the page to return to. Keycloak's
+access token and ID token are not kept. Sign-out sends the browser to
+Keycloak and back through the desk callback the client already allows.
 
 Pending verifiers and sessions use one small process-local dict when
 REDIS_URL is unset, which is enough for a single process and for tests.
@@ -49,6 +51,8 @@ logger = logging.getLogger(__name__)
 
 SESSION_COOKIE_NAME = "register_id_session"
 DESK_SESSION_COOKIE_NAME = "register_id_desk_session"
+DESK_RETURN_COOKIE_NAME = "register_id_desk_return"
+DESK_RETURN_MAX_AGE = 300
 _STATE_TTL_SECONDS = 600
 _DEFAULT_SESSION_TTL_SECONDS = 3600
 _REDIS_KEY_PREFIX = "register-id:oidc:"
@@ -74,6 +78,15 @@ class OidcRequestError(OidcError):
 
 class OidcExchangeError(OidcError):
     """Keycloak did not complete the authorization-code exchange."""
+
+
+class DeskCallbackError(OidcError):
+    """Desk login failed. The browser should return to the desk with a notice."""
+
+    def __init__(self, message: str, *, return_to: str = "/desk", notice: str = "failed"):
+        super().__init__(message)
+        self.return_to = return_to if return_to in _SAFE_RETURN_PATHS else "/desk"
+        self.notice = notice if notice in {"expired", "role", "failed"} else "failed"
 
 
 @dataclass(frozen=True)
@@ -332,6 +345,7 @@ def begin_desk_authorization(return_to: str = "/desk") -> str:
             "state": state,
             "code_challenge": challenge,
             "code_challenge_method": "S256",
+            "prompt": "login",
         }
     )
     realm = quote(_realm(), safe="")
@@ -342,31 +356,39 @@ def establish_desk_session(code: str, state: str) -> DeskSessionResult:
     """
     Exchange a staff authorization code and store email plus officer/admin role.
 
-    The access token is required for claims and is not stored or returned.
+    The access token and ID token are required for claims and are not stored.
     """
     if not code or not state:
-        raise OidcRequestError("Missing authorization code or state")
+        raise DeskCallbackError("Missing authorization code or state", notice="failed")
     raw = _STORE.pop(f"desk-state:{state}")
     if not raw:
-        raise OidcRequestError("Unknown or expired login state")
+        raise DeskCallbackError("Unknown or expired login state", notice="expired")
     try:
         pending = json.loads(raw)
     except (json.JSONDecodeError, TypeError) as exc:
-        raise OidcRequestError("Unknown or expired login state") from exc
+        raise DeskCallbackError("Unknown or expired login state", notice="expired") from exc
     if not isinstance(pending, dict):
-        raise OidcRequestError("Unknown or expired login state")
+        raise DeskCallbackError("Unknown or expired login state", notice="expired")
     verifier = pending.get("verifier")
     if not isinstance(verifier, str) or not verifier:
-        raise OidcRequestError("Unknown or expired login state")
+        raise DeskCallbackError("Unknown or expired login state", notice="expired")
     return_to = _safe_return_to(str(pending.get("return_to") or "/desk"))
 
-    payload = _exchange_code(code, verifier, redirect_uri=_desk_redirect_uri())
+    try:
+        payload = _exchange_code(code, verifier, redirect_uri=_desk_redirect_uri())
+    except OidcError as exc:
+        raise DeskCallbackError(str(exc), return_to=return_to, notice="failed") from exc
     access_token = payload.get("access_token")
     if not isinstance(access_token, str) or not access_token:
-        raise OidcExchangeError("Sign-in could not be completed")
+        raise DeskCallbackError("Sign-in could not be completed", return_to=return_to, notice="failed")
 
-    subject, email, role = _staff_claims(payload)
-    record = {"subject": subject, "email": email, "role": role}
+    subject, email, role = _staff_claims(payload, return_to=return_to)
+    record = {
+        "subject": subject,
+        "email": email,
+        "role": role,
+        "return_to": return_to,
+    }
     session_id = secrets.token_urlsafe(32)
     max_age = _session_ttl(payload)
     _STORE.set(f"desk-session:{session_id}", json.dumps(record, separators=(",", ":")), max_age)
@@ -404,16 +426,37 @@ def load_desk_session(session_id: str | None) -> dict[str, str] | None:
         return None
     if not isinstance(role, str) or role.strip().lower() not in _STAFF_ROLES:
         return None
+    raw_return = data.get("return_to")
+    back = raw_return if isinstance(raw_return, str) else "/desk"
     return {
         "subject": subject,
         "email": email,
         "role": role.strip().lower(),
+        "return_to": back if back in _SAFE_RETURN_PATHS else "/desk",
     }
 
 
 def destroy_desk_session(session_id: str | None) -> None:
     if session_id:
         _STORE.delete(f"desk-session:{session_id}")
+
+
+def end_desk_session(session_id: str | None, return_to: str = "/desk") -> tuple[str | None, str]:
+    """Delete the desk session. Logout returns through the registered desk callback."""
+    destroy_desk_session(session_id)
+    back = _safe_return_to(return_to)
+    try:
+        client_id = _required("KEYCLOAK_OIDC_CLIENT_ID")
+        public = _keycloak_public_base()
+        redirect = _desk_redirect_uri()
+    except OidcConfigError:
+        return None, back
+    query = {
+        "client_id": client_id,
+        "post_logout_redirect_uri": redirect,
+    }
+    realm = quote(_realm(), safe="")
+    return f"{public}/realms/{realm}/protocol/openid-connect/logout?{urlencode(query)}", back
 
 
 def cookie_secure() -> bool:
@@ -476,20 +519,28 @@ def _identity_claims(payload: dict[str, Any]) -> tuple[str, str | None]:
     return subject, uin
 
 
-def _staff_claims(payload: dict[str, Any]) -> tuple[str, str, str]:
+def _staff_claims(payload: dict[str, Any], *, return_to: str) -> tuple[str, str, str]:
     id_claims = _jwt_claims(payload.get("id_token"))
     access_claims = _jwt_claims(payload.get("access_token"))
     subject = id_claims.get("sub")
     if not isinstance(subject, str) or not subject:
         subject = access_claims.get("sub")
     if not isinstance(subject, str) or not subject:
-        raise OidcExchangeError("Sign-in could not be completed")
+        raise DeskCallbackError("Sign-in could not be completed", return_to=return_to, notice="failed")
     email = _staff_email(id_claims) or _staff_email(access_claims)
     if not email:
-        raise OidcExchangeError("Sign-in did not include an email or username")
+        raise DeskCallbackError(
+            "Sign-in did not include an email or username",
+            return_to=return_to,
+            notice="failed",
+        )
     role = _staff_role(access_claims) or _staff_role(id_claims)
     if not role:
-        raise OidcExchangeError("Sign-in did not include an officer or admin role")
+        raise DeskCallbackError(
+            "Sign-in did not include an officer or admin role",
+            return_to=return_to,
+            notice="role",
+        )
     return subject, email, role
 
 

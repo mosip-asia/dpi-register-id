@@ -131,8 +131,24 @@ export function deskLoginUrl(returnTo: "/desk" | "/admin" = "/desk") {
   return `/api/desk/login/start?return_to=${encodeURIComponent(returnTo)}`;
 }
 
-export function deskLogout() {
-  return requestJson<{ status?: string }>("POST", "/api/desk/logout");
+export function deskLogout(returnTo: "/desk" | "/admin" = "/desk") {
+  return requestJson<{ status?: string; endSession?: string }>(
+    "POST",
+    `/api/desk/logout?return_to=${encodeURIComponent(returnTo)}`,
+  );
+}
+
+export async function leaveStaffSession(returnTo: "/desk" | "/admin" = "/desk") {
+  try {
+    const result = await deskLogout(returnTo);
+    if (result.endSession) {
+      window.location.assign(result.endSession);
+      return;
+    }
+  } catch {
+    // The cookie may already be gone.
+  }
+  window.location.assign(returnTo);
 }
 
 export const SESSION_CLEARED_EVENT = "register-id-session-cleared";

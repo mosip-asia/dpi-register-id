@@ -1,8 +1,76 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { ApiError, deskLoginUrl, deskLogout, deskSession } from "../api";
+import { Link, useRouterState } from "@tanstack/react-router";
+import { ApiError, deskLoginUrl, deskSession, leaveStaffSession } from "../api";
 import { Frame } from "../ui";
+import "./staffDashboard.css";
 
 export const REASON_MIN = 3;
+export const CHECK_PAGE_SIZE = 10;
+
+export function usePagedRows<T>(rows: T[]) {
+  const [page, setPage] = useState(0);
+  const pages = Math.max(1, Math.ceil(rows.length / CHECK_PAGE_SIZE));
+  const current = Math.min(page, pages - 1);
+  const start = current * CHECK_PAGE_SIZE;
+  return {
+    rows: rows.slice(start, start + CHECK_PAGE_SIZE),
+    page: current,
+    pages,
+    total: rows.length,
+    start,
+    setPage,
+  };
+}
+
+export function PageBar({
+  page,
+  pages,
+  total,
+  start,
+  count,
+  onPage,
+}: {
+  page: number;
+  pages: number;
+  total: number;
+  start: number;
+  count: number;
+  onPage: (page: number) => void;
+}) {
+  if (total === 0 || pages <= 1) return null;
+  const from = start + 1;
+  const to = start + count;
+  return (
+    <nav className="page-bar" aria-label="Check pages">
+      <button type="button" className="quiet" disabled={page === 0} onClick={() => onPage(page - 1)}>
+        Previous
+      </button>
+      <p>
+        {from}-{to} of {total}
+      </p>
+      <button
+        type="button"
+        className="quiet"
+        disabled={page >= pages - 1}
+        onClick={() => onPage(page + 1)}
+      >
+        Next
+      </button>
+    </nav>
+  );
+}
+
+const DESK_NOTICES: Record<string, string> = {
+  expired: "That sign-in expired. Start again from this page.",
+  role: "This account needs the officer or admin role in Keycloak.",
+  failed: "Sign-in could not be completed. Start again from this page.",
+};
+
+function readDeskNotice(): string | null {
+  const code = new URLSearchParams(window.location.search).get("notice");
+  if (!code) return null;
+  return DESK_NOTICES[code] ?? null;
+}
 
 export function reasonOk(value: string) {
   return value.trim().length >= REASON_MIN;
@@ -68,9 +136,10 @@ export type StaffSession = {
 };
 
 export function useStaffSession(returnTo: "/desk" | "/admin") {
+  const [notice] = useState(readDeskNotice);
   const [session, setSession] = useState<StaffSession | null>(null);
   const [checking, setChecking] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(notice);
   const [busy, setBusy] = useState<string | null>(null);
   const flight = useRef<string | null>(null);
 
@@ -92,6 +161,18 @@ export function useStaffSession(returnTo: "/desk" | "/admin") {
   }
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has("notice")) return;
+    params.delete("notice");
+    const search = params.toString();
+    window.history.replaceState(
+      null,
+      "",
+      `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`,
+    );
+  }, []);
+
+  useEffect(() => {
     let active = true;
     setChecking(true);
     deskSession()
@@ -107,7 +188,7 @@ export function useStaffSession(returnTo: "/desk" | "/admin") {
         if (!active) return;
         setSession(null);
         if (caught instanceof ApiError && caught.status === 401) {
-          setError(null);
+          setError(notice);
           return;
         }
         reject(caught);
@@ -119,7 +200,7 @@ export function useStaffSession(returnTo: "/desk" | "/admin") {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [returnTo]);
+  }, [notice, returnTo]);
 
   async function run(key: string, task: () => Promise<void>) {
     if (flight.current) return;
@@ -136,14 +217,9 @@ export function useStaffSession(returnTo: "/desk" | "/admin") {
     }
   }
 
-  async function signOut() {
+  function signOut() {
     setError(null);
-    try {
-      await deskLogout();
-    } catch {
-      // Clearing local state is enough if the cookie is already gone.
-    }
-    setSession(null);
+    void leaveStaffSession(returnTo);
   }
 
   return {
@@ -222,23 +298,40 @@ export function StaffChrome({
   lede: string;
   aside?: ReactNode;
 }) {
+  const path = useRouterState({ select: (state) => state.location.pathname });
+  const isAdmin = role === "admin";
   return (
-    <Frame wide title={title} lede={lede} aside={aside}>
-      <div className="staff-bar">
-        <p className="role-chip">Role: {role}</p>
-        {actor ? <p className="staff-actor">{actor}</p> : null}
-      </div>
+    <div className="desk-shell">
+      <header className="desk-top">
+        <div>
+          <h1>{title}</h1>
+          {lede ? <p className="desk-lede">{lede}</p> : null}
+          {aside ? <div className="desk-aside">{aside}</div> : null}
+        </div>
+        <div className="desk-tools">
+          <p className="role-chip">{role}</p>
+          {actor ? <p className="staff-actor">{actor}</p> : null}
+          <nav className="desk-nav" aria-label="Staff">
+            <Link to="/desk" aria-current={path.startsWith("/desk") ? "page" : undefined}>
+              Desk
+            </Link>
+            {isAdmin ? (
+              <Link to="/admin" aria-current={path.startsWith("/admin") ? "page" : undefined}>
+                Admin
+              </Link>
+            ) : null}
+          </nav>
+          <button type="button" className="quiet" onClick={() => void onSignOut()}>
+            Sign out
+          </button>
+        </div>
+      </header>
       {error ? (
         <p className="note" role="alert">
           {error}
         </p>
       ) : null}
       {children}
-      <div className="actions">
-        <button type="button" className="quiet" onClick={() => void onSignOut()}>
-          Sign out
-        </button>
-      </div>
-    </Frame>
+    </div>
   );
 }

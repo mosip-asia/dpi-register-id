@@ -2,6 +2,7 @@ import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { activityToken } from "./api";
+import { StaffLiveBanner } from "./staffLive";
 import { flowHoldsCitizenData, identityIssued, useFlow } from "./flow";
 
 const enrollSteps = [
@@ -226,6 +227,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <>
+      <StaffLiveBanner />
       <header className="app-header">
         <div className="lockup">
           <strong className="institute">Asian Institute of Technology</strong>
@@ -251,7 +253,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <ClearBrowser tone="bar" />
         </div>
       ) : null}
-      {children}
+      <main className={staff ? "staff-main" : undefined}>{children}</main>
     </>
   );
 }
