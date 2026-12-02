@@ -111,7 +111,7 @@ The save control is the filled primary under the picture, the same width as the 
 
 The portal is meant to be opened on a machine several people use in turn. A visit lives in this tab only. `sessionStorage` key `register-id-flow` holds the form, the photo, and the registration number. `register-id-activity` holds the bearer token for My activity. Neither key is `localStorage`. Closing the tab drops both. Leaving the tab open does not.
 
-**Clear this browser for the next person** asks once, then **Yes, clear this browser**. That removes both keys, resets the in-memory visit, tries to empty the clipboard, and replaces the page with the start screen. It does not call staff logout, so a desk session cookie stays. It does not delete the ID on the server. It cannot delete a PNG already saved in Downloads. The panel says both of those.
+**Clear this browser for the next person** asks once, then **Yes, clear this browser**. That removes both keys, resets the in-memory visit, and replaces the page with the start screen. It does not call staff logout, so a desk session cookie stays. It does not delete the ID on the server. It cannot delete a PNG already saved in Downloads. The panel says both of those.
 
 The same panel is the main action on the verified screen and when a face check or an unmatched result has no attempts left. While attempts remain, **Try again** stays the step action and the panel sits under it. On My ID the panel sits under the card, after **Save ID card**, and **Use this ID** stays the step action below it. Other citizen pages show a bar when the tab still holds a visit or an activity token. Desk and admin do not show that bar.
 
@@ -156,3 +156,17 @@ Before an ID is issued, details, address, review Edit, the fix screen, and the p
 **Clear this browser** calls `reset()`, drops the session, and a new enrollment in that browser can edit details again. The registry record is unchanged.
 
 This is the citizen session only. Officer corrections on the desk still use `POST /api/citizens/{uin}/demographics`. That route is unchanged.
+
+## Staff and operator roles
+
+`6752a6f` removes `custodian`. Callers are `reader`, `officer`, or `admin`. Who can call each route is [`access.md`](access.md).
+
+`reader` exists only as `REGISTER_ID_OPERATOR_ROLE` on the shared operator token. It can search, open a person, read that person's checks, and read the audit trail. Those reads omit face bytes.
+
+`officer` can do that reading. An officer can also correct a name and email, turn login on or off, lock or unlock a UIN, and work the report queue. The desk shows those forms for an officer session.
+
+`admin` can do everything an officer can do, and everything `custodian` could do: remove a saved face, list every identity check, and add, remove, or change staff. `REGISTER_ID_OPERATOR_ROLE=admin` is that same admin. The value is lowercased, so `Admin` is accepted. `test_admin_operator_token_updates_disables_and_deletes` covers a name correction, a login change, and face removal with that token. A token whose role is still `custodian` is rejected with 403.
+
+On the desk, search is open to any signed-in staff session. Face removal and the link to `/admin` stay on `admin`. Keycloak desk login and the staff directory still store only `officer` and `admin`. `reader` was left out of `staff.py` on purpose. Putting it there is a small allowlist change, and the same pair is also fixed in `models.py` (`Literal["officer", "admin"]`), the admin role dropdown, and `oidc.py`. A desk sign-in would also need a `reader` realm role, which the Kit creates outside this chart. `VIEW_ROLES` already includes `reader`, so that follow-up does not add a new permission set.
+
+`helm/register-id/templates/deployment.yaml` still copies `operatorRole` into `REGISTER_ID_OPERATOR_ROLE` and does not check the string. The comment in `values.yaml` names `reader`, `officer`, and `admin`. The Sandbox Kit keeps its own copy of the chart. A Kit deploy that still sets `custodian` gets 403 until that value is `admin`.
