@@ -84,10 +84,14 @@ export async function drawIdCard(input: {
   dateOfBirth: string;
   uin: string;
 }): Promise<string> {
-  const name = input.fullName.trim() || "Registered citizen";
-  const born = formatBirthdate(input.dateOfBirth) || "Not recorded";
+  const name = input.fullName.trim();
   const uin = input.uin.trim();
-  if (document.fonts?.ready) await document.fonts.ready;
+  if (!name || !uin) throw new Error("The ID card is missing a name or a registration number.");
+  const born = formatBirthdate(input.dateOfBirth) || "Not recorded";
+  const fonts = document.fonts?.ready;
+  if (fonts) {
+    await Promise.race([fonts, new Promise<void>((resolve) => setTimeout(resolve, 400))]);
+  }
 
   const qrSize = 640;
   const qr = await loadImage(await uinQrDataUrl(uin, qrSize));

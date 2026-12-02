@@ -1,14 +1,14 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { activityToken, lookupRegistration } from "../api";
+import { activityToken, activityUin, lookupRegistration } from "../api";
 import { IdCard } from "../IdCard";
-import { useFlow } from "../flow";
+import { sameRegistration, useFlow } from "../flow";
 import { ClearBrowser, CopyValue, Frame, UpdateDetailsControl } from "../ui";
 
 type Existence = "checking" | "found" | "missing" | "failed";
 
 export function MyId() {
-  const { fullName, dateOfBirth, uin, enrolled, recordStatus } = useFlow();
+  const { fullName, dateOfBirth, uin, enrolled, recordStatus, setProveUin } = useFlow();
   const number = (uin ?? "").trim();
   const issuedNumber = enrolled && number !== "";
   const [attempt, setAttempt] = useState(0);
@@ -33,7 +33,7 @@ export function MyId() {
     };
   }, [issuedNumber, number, attempt]);
 
-  const showCard = existence === "found";
+  const showCard = issuedNumber && (existence === "found" || existence === "failed");
 
   return (
     <Frame title="My ID">
@@ -41,22 +41,26 @@ export function MyId() {
         <p className="status" role="status">
           Checking this ID…
         </p>
-      ) : showCard ? (
+      ) : null}
+      {showCard ? (
         <div className="stack">
           <div className="uin-row">
             <p className="uin">{number}</p>
             <CopyValue value={number} />
           </div>
           <IdCard uin={number} fullName={fullName} dateOfBirth={dateOfBirth} />
+          {existence === "failed" ? (
+            <p className="note" role="alert">
+              The ID could not be checked. Try again.
+            </p>
+          ) : null}
         </div>
-      ) : (
+      ) : existence === "checking" ? null : (
         <div className="panel">
           <p>
             {existence === "missing"
               ? "No ID with that number."
-              : existence === "failed"
-                ? "The ID could not be checked. Try again."
-                : "No ID yet"}
+              : "No ID yet"}
           </p>
         </div>
       )}
@@ -66,7 +70,7 @@ export function MyId() {
       <p>This page does not hold a login token.</p>
       <div className="actions">
         {showCard ? (
-          <Link to="/prove" className="primary">
+          <Link to="/prove" className="primary" onClick={() => setProveUin(number)}>
             Use this ID
           </Link>
         ) : existence === "failed" ? (
@@ -79,7 +83,7 @@ export function MyId() {
           </Link>
         )}
         <UpdateDetailsControl />
-        {activityToken() ? (
+        {activityToken() && sameRegistration(activityUin(), number) ? (
           <Link to="/id/activity" className="secondary">
             My activity
           </Link>

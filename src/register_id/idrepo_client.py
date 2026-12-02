@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import random
+import re
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -53,6 +54,14 @@ def _parse_embedding(value: Any) -> Any:
         except (json.JSONDecodeError, TypeError):
             return value
     return value
+
+
+def _record_matches(record: dict[str, Any], digits: str, key: str) -> bool:
+    stored = str(record.get("uin") or key)
+    stored_digits = re.sub(r"[\s-]", "", stored)
+    if digits.isdigit() and stored_digits.isdigit():
+        return stored_digits == digits
+    return stored == key
 
 
 def _record_from_read_response(
@@ -618,6 +627,27 @@ class IDRepoClient:
 
         self.last_error = remote_error or "Unknown error communicating with MOSIP IDRepo"
         return False
+
+    def find_identity(self, uin: str) -> dict[str, Any] | None:
+        """The one record for this registration number.
+
+        Spaces are not part of the number. A hyphenated grouping finds the digit
+        form of that same number. A record whose own number has different digits
+        is not a match.
+        """
+        compact = re.sub(r"\s+", "", str(uin or ""))
+        if not compact:
+            return None
+        digits = compact.replace("-", "")
+        exact = self.get_identity(compact)
+        if exact is not None:
+            return exact if _record_matches(exact, digits, compact) else None
+        if digits == compact or not digits.isdigit():
+            return None
+        grouped = self.get_identity(digits)
+        if grouped is not None and _record_matches(grouped, digits, digits):
+            return grouped
+        return None
 
     def get_identity(self, uin: str, include_biometrics: bool = False) -> dict[str, Any] | None:
         """

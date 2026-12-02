@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ApiError, lookupRegistration } from "../api";
 import { useFlow } from "../flow";
 import { uinFromQrFile } from "../qr";
@@ -7,15 +7,17 @@ import { Frame } from "../ui";
 
 export function YourId() {
   const navigate = useNavigate();
-  const { uin, update } = useFlow();
+  const { proveUin, setProveUin } = useFlow();
+  const proveUinRef = useRef(proveUin);
+  proveUinRef.current = proveUin;
   const [reading, setReading] = useState(false);
   const [checking, setChecking] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
-  const empty = (uin ?? "").trim() === "";
+  const empty = (proveUin ?? "").trim() === "";
 
   function setNumber(value: string) {
-    update({ uin: value });
+    setProveUin(value);
     setLookupError(null);
   }
 
@@ -30,7 +32,7 @@ export function YourId() {
         setQrError("That image does not contain a registration QR code. Use the code from your ID, or type the number.");
         return;
       }
-      update({ uin: found });
+      setProveUin(found);
     } catch {
       setQrError("That image could not be read. Try the saved QR code, or a clearer photo of it.");
     } finally {
@@ -39,17 +41,18 @@ export function YourId() {
   }
 
   async function onContinue() {
-    const number = (uin ?? "").replace(/\s+/g, "");
+    const number = (proveUin ?? "").replace(/\s+/g, "");
     if (!number || checking) return;
     setChecking(true);
     setLookupError(null);
     try {
       const result = await lookupRegistration(number);
+      if ((proveUinRef.current ?? "").replace(/\s+/g, "") !== number) return;
       if (!result.found) {
         setLookupError(result.message || "No ID with that number.");
         return;
       }
-      if (number !== uin) update({ uin: number });
+      if (number !== proveUin) setProveUin(number);
       navigate({ to: "/prove/check" });
     } catch (caught) {
       setLookupError(
@@ -66,7 +69,7 @@ export function YourId() {
         <label>
           ID number
           <input
-            value={uin ?? ""}
+            value={proveUin ?? ""}
             autoComplete="off"
             onChange={(event) => setNumber(event.target.value)}
           />

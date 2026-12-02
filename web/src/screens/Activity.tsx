@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
-import { activityToken, ApiError, myActivity, reportNotMe, SESSION_CLEARED_EVENT, type IdentityCheck } from "../api";
-import { useFlow } from "../flow";
+import { activityToken, activityUin, ApiError, myActivity, reportNotMe, SESSION_CLEARED_EVENT, type IdentityCheck } from "../api";
+import { sameRegistration, useFlow } from "../flow";
 import { CopyValue, Frame, UpdateDetailsControl } from "../ui";
 
 function errorMessage(caught: unknown) {
@@ -54,7 +54,7 @@ export function Activity() {
   const token = activityToken();
   const flow = useFlow();
   const [checks, setChecks] = useState<IdentityCheck[]>([]);
-  const [uin, setUin] = useState<string | null>(flow.uin);
+  const [uin, setUin] = useState<string | null>(null);
   const [triesUsed, setTriesUsed] = useState<number | null>(null);
   const [askWasThisYou, setAskWasThisYou] = useState(false);
   const [reported, setReported] = useState<Set<string>>(new Set());
@@ -63,6 +63,7 @@ export function Activity() {
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(Boolean(token));
   const [error, setError] = useState<string | null>(null);
+  const [mismatch, setMismatch] = useState(false);
 
   useEffect(() => {
     function dropIfCleared() {
@@ -76,6 +77,7 @@ export function Activity() {
       setDetail("");
       setError(null);
       setPendingId(null);
+      setMismatch(false);
       setLoading(false);
     }
     function onPageShow(event: PageTransitionEvent) {
@@ -92,11 +94,19 @@ export function Activity() {
   useEffect(() => {
     if (!token) return;
     let active = true;
+    setMismatch(false);
     myActivity(token)
       .then((report) => {
         if (!active || !activityToken()) return;
+        if (!report.uin || !sameRegistration(report.uin, activityUin())) {
+          setChecks([]);
+          setUin(null);
+          setMismatch(true);
+          return;
+        }
+        setMismatch(false);
         setChecks(report.checks);
-        setUin(report.uin ?? flow.uin);
+        setUin(report.uin ?? null);
         setTriesUsed(report.triesUsed ?? null);
         setReported(new Set(report.disputes));
         setAskWasThisYou(report.askWasThisYou === true);
@@ -111,7 +121,7 @@ export function Activity() {
     return () => {
       active = false;
     };
-  }, [token, flow.uin]);
+  }, [token]);
 
   async function onNotMe(event: FormEvent, checkId: string) {
     event.preventDefault();
@@ -130,7 +140,7 @@ export function Activity() {
     }
   }
 
-  if (!token) {
+  if (!token || mismatch) {
     return (
       <Frame wide title="My activity" lede="Prove your ID to see who checked it.">
         <div className="dash-actions">
@@ -142,8 +152,9 @@ export function Activity() {
     );
   }
 
-  const name = flow.fullName.trim() || "Your ID";
-  const shownUin = uin || flow.uin || "";
+  const ownId = Boolean(flow.enrolled && sameRegistration(uin, flow.uin));
+  const name = ownId ? flow.fullName.trim() || "Your ID" : "Your ID";
+  const shownUin = uin ?? "";
   const reportTarget = checks.find((check) => canDispute(check, reported));
   const reportId = reportTarget?.checkId;
 
@@ -166,10 +177,12 @@ export function Activity() {
         </section>
 
         <div className="dash-actions">
-          <Link to="/id" className="secondary">
-            ID card
-          </Link>
-          <UpdateDetailsControl />
+          {ownId ? (
+            <Link to="/id" className="secondary">
+              ID card
+            </Link>
+          ) : null}
+          {ownId ? <UpdateDetailsControl /> : null}
           <Link to="/prove" className="primary">
             Prove this ID
           </Link>

@@ -78,7 +78,9 @@ That cookie does not authorize `/api/citizens`, `/api/me/activity`, the desk, or
 
 ### Activity grant
 
-Enrolment and a completed face check return `activityToken`. The grant lasts 12 hours, is bound to one UIN, and only its hash is stored. It is issued when `POST /api/enroll` succeeds, and when `POST /api/authenticate` finds the UIN, the UIN is not locked, and the check is evaluated. A failed face check still returns a token. An unknown UIN and a locked UIN do not.
+A face match returns `activityToken`. The grant lasts 12 hours, is bound to one UIN, and only its hash is stored. It is issued only when `POST /api/authenticate` has compared a face and the face matched. Enrolment does not return one. A failed check, a check that did not compare a face, an unknown UIN, and a locked UIN do not. My activity is closed without that grant.
+
+Pytest locks that boundary. Do not delete those assertions. The list is in [`working-tree.md`](working-tree.md) under "One registration number, one person."
 
 Send it as `Authorization: Bearer`. It is not the operator token and not the login cookie.
 
@@ -104,10 +106,10 @@ These do not check a role. Enrolment and password setup still require a single-u
 | `POST /api/checkLiveness` | None | Evaluates a liveness submission. |
 | `POST /api/attempts` | None | Records a camera or enrol failure that happened before a UIN existed. |
 | `POST /api/applications` | None | Saves a draft application. It does not enrol or write IDRepo. |
-| `POST /api/enroll` | Header `X-Enroll-Ticket` | Allocates the UIN and stores the identity. A used ticket is 409. The hourly cap is per ticket. The response includes `activityToken` and `credentialTicket`. |
+| `POST /api/enroll` | Header `X-Enroll-Ticket` | Allocates the UIN and stores the identity. A used ticket is 409. The hourly cap is per ticket. The response includes `credentialTicket` and does not include `activityToken`. |
 | `POST /api/credentials` | Body `credentialTicket` from that enrolment, for that UIN | Sets the Keycloak password. The password is not stored in IDRepo. |
 | `POST /api/prove/lookup` | Body `uin` | Whether that registration number is in the registry. An unknown number returns `found: false` and the citizen not-found sentence. No name, email, or face, and no face check is recorded. |
-| `POST /api/authenticate` | The caller supplies the UIN and a face sample | 1:1 check. A locked UIN is 423. A known, unlocked UIN returns `activityToken` with the result. |
+| `POST /api/authenticate` | The caller supplies the UIN and a face sample | 1:1 check. A locked UIN is 423. `activityToken` is returned only when the face matched. |
 | `GET /api/login/start` | None | Redirect to citizen Keycloak login. |
 | `GET /api/login/callback` | Keycloak `code` and `state` | Sets the citizen session cookie. |
 | `GET /api/desk/login/start` | `return_to` is `/desk` or `/admin` | Redirect to staff Keycloak login. |

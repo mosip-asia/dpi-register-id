@@ -111,9 +111,12 @@ def _enroll(uin: str, descriptors: list[list[float]], **overrides) -> object:
     original = IDRepoClient.generate_uin
     IDRepoClient.generate_uin = lambda self, _uin=uin: _uin
     try:
-        return client.post("/api/enroll", json=body, headers=enroll_headers())
+        response = client.post("/api/enroll", json=body, headers=enroll_headers())
     finally:
         IDRepoClient.generate_uin = original
+    if response.status_code == 200:
+        assert not response.json().get("activityToken")
+    return response
 
 
 def _seed_gallery(idrepo: IDRepoClient, uin: str, descriptors: list[list[float]]) -> None:
@@ -427,6 +430,23 @@ def test_enrolled_descriptor_matches_on_verify(idrepo):
     assert body["status"] == "SUCCESS"
 
 
+def test_grouped_registration_number_matches_the_stored_record(idrepo):
+    """Hyphens are grouping, not a different person.
+
+    Keep this. A typed grouping must load the stored record, and the activity
+    grant must be for that stored number. Dropping it lets one number open
+    another person's face check.
+    """
+    plain = "8123456790"
+    base = _descriptor(53)
+    _seed_gallery(idrepo, plain, [base])
+
+    body = _check("8123-456-790", _noisy(base, 54)).json()
+    assert body["isFaceMatch"] is True
+    assert body["citizen"] == {"uin": plain}
+    assert body["activityToken"]
+
+
 def test_authenticate_same_face_matches_on_the_server(idrepo):
     uin = _uin()
     base = _descriptor(50)
@@ -447,6 +467,7 @@ def test_authenticate_same_face_matches_on_the_server(idrepo):
     assert body["euclideanDistance"] == round(body["euclideanDistance"], 4)
     assert body["jwtToken"] is None
     assert body["citizen"] == {"uin": uin}
+    assert body["activityToken"]
 
 
 def test_authenticate_different_face_does_not_match(idrepo):
@@ -460,6 +481,7 @@ def test_authenticate_different_face_does_not_match(idrepo):
     assert body["compared"] is True
     assert body["status"] == "FAILED"
     assert body["euclideanDistance"] >= 0.5
+    assert not body.get("activityToken")
 
 
 def test_authenticate_replayed_challenge_is_rejected(idrepo):
@@ -480,6 +502,7 @@ def test_authenticate_replayed_challenge_is_rejected(idrepo):
     assert body["compared"] is False
     assert body["euclideanDistance"] is None
     assert "already used" in body["message"]
+    assert not body.get("activityToken")
 
 
 def test_authenticate_hash_only_identity_asks_to_enroll_again(idrepo):
@@ -495,6 +518,7 @@ def test_authenticate_hash_only_identity_asks_to_enroll_again(idrepo):
         },
     )
     assert enrolled.status_code == 200
+    assert not enrolled.json().get("activityToken")
     uin = enrolled.json()["uin"]
 
     body = _check(uin, _descriptor(80)).json()
@@ -504,6 +528,7 @@ def test_authenticate_hash_only_identity_asks_to_enroll_again(idrepo):
     assert body["message"] == (
         "This ID has no face template from the browser model. Enroll again in the portal."
     )
+    assert not body.get("activityToken")
 
 
 def test_authenticate_descriptor_request_shapes(idrepo):
@@ -547,6 +572,17 @@ def test_prove_lookup_rejects_an_unknown_uin_before_a_face_check(idrepo):
     assert known.status_code == 200
     assert known.json() == {"found": True, "message": None}
 
+    # Same digits as a stored number are that record. A different last digit is not.
+    # Keep both assertions so a lookup cannot hand the card, or the face check, to the wrong person.
+    plain = "8123456789"
+    _seed_gallery(idrepo, plain, [_descriptor(32)])
+    grouped = client.post("/api/prove/lookup", json={"uin": "8123-456-789"})
+    assert grouped.status_code == 200
+    assert grouped.json() == {"found": True, "message": None}
+    other = client.post("/api/prove/lookup", json={"uin": "8123-456-780"})
+    assert other.status_code == 200
+    assert other.json()["found"] is False
+
     junk = client.post("/api/prove/lookup", json={"uin": "not-a-number"})
     assert junk.status_code == 422
     assert junk.json()["detail"] == "Enter the registration number from the ID."
@@ -568,6 +604,7 @@ def test_image_path_still_never_matches_a_descriptor_identity(idrepo):
     assert body["compared"] is False
     assert body["livenessSource"] is None
     assert body["euclideanDistance"] is None
+    assert not body.get("activityToken")
 
 
 # Leakage

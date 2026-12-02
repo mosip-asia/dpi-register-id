@@ -75,7 +75,9 @@ def _enroll(name: str, email: str) -> str:
         },
     )
     assert response.status_code == 200, response.text
-    return response.json()["uin"]
+    body = response.json()
+    assert not body.get("activityToken")
+    return body["uin"]
 
 
 def _descriptor(seed: int) -> list[float]:
@@ -121,7 +123,9 @@ def _enroll_descriptor(email: str, descriptors: list[list[float]]) -> dict:
         },
     )
     assert response.status_code == 200, response.text
-    return response.json()
+    body = response.json()
+    assert not body.get("activityToken")
+    return body
 
 
 def _authenticate(uin: str, probe: list[float]) -> dict:
@@ -379,6 +383,12 @@ def test_camera_attempt_with_an_empty_uin_is_stored(isolated):
 
 
 def test_citizen_activity_token_can_dispute_only_their_check(isolated):
+    """A failed face check is not a login, and one grant cannot open another person's check.
+
+    Keep the `activityToken` assertions. A failed check must not be able to call
+    `GET /api/me/activity`. A matched grant must be rejected on `/api/citizens`
+    and on someone else's "not me" report.
+    """
     first = _descriptor(11)
     second = _descriptor(12)
     own_uin = _enroll_descriptor("own@citizen.asia", [first])["uin"]
@@ -389,8 +399,12 @@ def test_citizen_activity_token_can_dispute_only_their_check(isolated):
     other = _authenticate(other_uin, _noisy(second, 14))
     assert matched["verified"] is True
     assert missed["verified"] is False
-    assert missed["activityToken"]
-    assert missed["activityToken"] != matched["activityToken"]
+    assert matched["activityToken"]
+    assert not missed.get("activityToken")
+    assert other["activityToken"]
+    assert matched["activityToken"] != other["activityToken"]
+    denied = client.get("/api/me/activity")
+    assert denied.status_code == 401
 
     headers = _headers(matched["activityToken"])
     registry = client.get("/api/citizens", headers=headers)
@@ -420,14 +434,8 @@ def test_citizen_activity_token_can_dispute_only_their_check(isolated):
     )
     assert foreign.status_code == 404
 
-    failed_headers = _headers(missed["activityToken"])
-    failed_activity = client.get("/api/me/activity", headers=failed_headers)
-    assert failed_activity.status_code == 200
-    assert failed_activity.json()["uin"] == own_uin
-
     log_text = json.dumps(list_events())
     assert matched["activityToken"] not in log_text
-    assert missed["activityToken"] not in log_text
     assert other["activityToken"] not in log_text
     disputes = [event for event in list_events() if event.get("kind") == "dispute" and event.get("uin") == own_uin]
     assert disputes

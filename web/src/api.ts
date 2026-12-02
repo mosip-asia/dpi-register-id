@@ -85,10 +85,12 @@ async function requestJson<T>(
   url: string,
   body?: unknown,
   headers?: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<T> {
   const response = await fetch(url, {
     method,
     credentials: "include",
+    signal,
     headers: {
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...headers,
@@ -102,8 +104,13 @@ async function requestJson<T>(
   return JSON.parse(text) as T;
 }
 
-async function postJson<T>(url: string, body: unknown, headers?: Record<string, string>): Promise<T> {
-  return requestJson<T>("POST", url, body, headers);
+async function postJson<T>(
+  url: string,
+  body: unknown,
+  headers?: Record<string, string>,
+  signal?: AbortSignal,
+): Promise<T> {
+  return requestJson<T>("POST", url, body, headers, signal);
 }
 
 function bearer(token: string): Record<string, string> {
@@ -111,6 +118,7 @@ function bearer(token: string): Record<string, string> {
 }
 
 export const ACTIVITY_TOKEN_KEY = "register-id-activity";
+export const ACTIVITY_UIN_KEY = "register-id-activity-uin";
 /** @deprecated Desk auth uses the Keycloak session cookie. Kept for local bearer fallbacks. */
 export const DESK_TOKEN_KEY = "register-id-desk-token";
 
@@ -129,23 +137,38 @@ export function deskLogout() {
 
 export const SESSION_CLEARED_EVENT = "register-id-session-cleared";
 
-export function saveActivityToken(token: string | null | undefined) {
-  if (typeof token !== "string" || token.trim() === "") return;
-  sessionStorage.setItem(ACTIVITY_TOKEN_KEY, token);
+export function saveActivityToken(token: string | null | undefined, uin: string) {
+  const subject = uin.trim();
+  if (typeof token !== "string" || token.trim() === "" || subject === "") return;
+  sessionStorage.setItem(ACTIVITY_TOKEN_KEY, token.trim());
+  sessionStorage.setItem(ACTIVITY_UIN_KEY, subject);
 }
 
 export function clearActivityToken() {
   try {
     sessionStorage.removeItem(ACTIVITY_TOKEN_KEY);
+    sessionStorage.removeItem(ACTIVITY_UIN_KEY);
   } catch {
     // Private-mode storage can throw. The in-memory flow reset still runs.
+  }
+}
+
+/** Registration number the current grant belongs to. A token without it is not a login. */
+export function activityUin(): string | null {
+  try {
+    const value = sessionStorage.getItem(ACTIVITY_UIN_KEY);
+    return value && value.trim() ? value.trim() : null;
+  } catch {
+    return null;
   }
 }
 
 export function activityToken(): string | null {
   try {
     const value = sessionStorage.getItem(ACTIVITY_TOKEN_KEY);
-    return value && value.trim() ? value : null;
+    const subject = sessionStorage.getItem(ACTIVITY_UIN_KEY);
+    if (!value?.trim() || !subject?.trim()) return null;
+    return value.trim();
   } catch {
     return null;
   }
@@ -248,8 +271,19 @@ export type RegistrationLookup = {
 };
 
 /** Whether this registration number is in the registry. Does not start a face check. */
-export function lookupRegistration(uin: string) {
-  return postJson<RegistrationLookup>("/api/prove/lookup", { uin });
+export async function lookupRegistration(uin: string) {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 15_000);
+  try {
+    return await postJson<RegistrationLookup>("/api/prove/lookup", { uin }, undefined, controller.signal);
+  } catch (caught) {
+    if (caught instanceof DOMException && caught.name === "AbortError") {
+      throw new ApiError(0, "The ID could not be checked. Try again.");
+    }
+    throw caught;
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 export function verifyFace(input: { uin: string; probeDescriptor: number[]; liveness: LivenessReport }) {

@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { Check } from "lucide-react";
 import { useState } from "react";
-import { ApiError, enrollCitizen, FACE_ENGINE, reportAttempt, saveActivityToken } from "../api";
+import { ApiError, enrollCitizen, FACE_ENGINE, reportAttempt } from "../api";
 import { IdCard } from "../IdCard";
 import { useFlow } from "../flow";
 import { identityReady } from "../identityFields";
@@ -60,9 +60,13 @@ export function Ready() {
         },
         emailIdCard,
       });
-      saveActivityToken(result.activityToken);
+      const issued = (result.uin ?? "").trim();
+      if (!issued) {
+        setError("The ID was not issued. No registration number came back.");
+        return;
+      }
       flow.update({
-        uin: result.uin,
+        uin: issued,
         enrolled: true,
         emailSent: result.emailSent,
         recordStatus: result.recordStatus,
@@ -141,7 +145,11 @@ export function Ready() {
             <Link to="/id" className="primary">
               My ID
             </Link>
-            <Link to="/prove" className="secondary">
+            <Link
+              to="/prove"
+              className="secondary"
+              onClick={() => flow.setProveUin(flow.uin ?? "")}
+            >
               Use this ID
             </Link>
           </>

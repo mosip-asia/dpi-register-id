@@ -1,8 +1,8 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ApiError, getFaceChallenge, lookupRegistration, meanDescriptor, saveActivityToken, verifyFace, type FaceChallenge } from "../api";
+import { ApiError, clearActivityToken, getFaceChallenge, lookupRegistration, meanDescriptor, saveActivityToken, verifyFace, type FaceChallenge } from "../api";
 import type { ScanResult } from "../face/useFaceScan";
-import { useFlow } from "../flow";
+import { registrationDigits, storedProveDigits, useFlow } from "../flow";
 import { ClearBrowser, Frame } from "../ui";
 
 const FaceScanner = lazy(() =>
@@ -11,7 +11,11 @@ const FaceScanner = lazy(() =>
 
 export function FaceCheck() {
   const navigate = useNavigate();
-  const { uin, attemptsLeft, update } = useFlow();
+  const { proveUin, attemptsLeft, update } = useFlow();
+  const subject = (proveUin ?? "").trim();
+  const subjectRef = useRef(subject);
+  subjectRef.current = subject;
+  const alive = useRef(true);
   const [challenge, setChallenge] = useState<FaceChallenge | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [missingId, setMissingId] = useState(false);
@@ -19,12 +23,25 @@ export function FaceCheck() {
   const [verifying, setVerifying] = useState(false);
 
   useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  function stillThisId(checked: string) {
+    const checkedDigits = registrationDigits(checked);
+    if (alive.current && registrationDigits(subjectRef.current) === checkedDigits) return true;
+    return storedProveDigits() === checkedDigits;
+  }
+
+  useEffect(() => {
     if (attemptsLeft === 0) return;
     let active = true;
     setChallenge(null);
     setError(null);
     setMissingId(false);
-    lookupRegistration((uin ?? "").trim())
+    lookupRegistration(subject)
       .then(async (result) => {
         if (!active) return;
         if (!result.found) {
@@ -41,13 +58,14 @@ export function FaceCheck() {
     return () => {
       active = false;
     };
-  }, [attemptsLeft, round, uin]);
+  }, [attemptsLeft, round, subject]);
 
   async function onDone(result: ScanResult) {
+    const checked = subject;
     setVerifying(true);
     try {
       const verdict = await verifyFace({
-        uin: uin ?? "",
+        uin: checked,
         probeDescriptor: meanDescriptor(result.descriptors),
         liveness: {
           challengeId: result.challengeId,
@@ -56,8 +74,11 @@ export function FaceCheck() {
           sweepYaws: result.sweepYaws,
         },
       });
-      saveActivityToken(verdict.activityToken);
+      if (!stillThisId(checked)) return;
       if (verdict.isFaceMatch) {
+        if (verdict.activityToken) saveActivityToken(verdict.activityToken, checked);
+        else clearActivityToken();
+        if (!alive.current) return;
         update({
           verified: true,
           lastDistance: verdict.euclideanDistance,
@@ -66,6 +87,8 @@ export function FaceCheck() {
         navigate({ to: "/prove/verified" });
         return;
       }
+      clearActivityToken();
+      if (!alive.current) return;
       if (verdict.compared) {
         update({
           verified: false,
@@ -80,6 +103,9 @@ export function FaceCheck() {
       setVerifying(false);
       setError(verdict.message ?? "The server did not compare this scan.");
     } catch (caught) {
+      if (!stillThisId(checked)) return;
+      clearActivityToken();
+      if (!alive.current) return;
       setVerifying(false);
       if (caught instanceof ApiError && caught.status === 404) {
         setMissingId(true);

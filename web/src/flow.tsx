@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { ACTIVITY_TOKEN_KEY, clearActivityToken, SESSION_CLEARED_EVENT } from "./api";
+import { ACTIVITY_TOKEN_KEY, ACTIVITY_UIN_KEY, activityUin, clearActivityToken, SESSION_CLEARED_EVENT } from "./api";
 import { citizenFields } from "./identityFields";
 
 export type FaceScan = {
@@ -30,6 +30,8 @@ export type FlowState = {
   photoDataUrl: string | null;
   scan: FaceScan | null;
   uin: string | null;
+  /** Number typed on the prove screen. It never replaces the issued UIN. */
+  proveUin: string | null;
   enrolled: boolean;
   /** Stays on after an ID is issued. Clearing the prove UIN does not turn it off. */
   detailsLocked: boolean;
@@ -65,6 +67,7 @@ const empty: FlowState = {
   photoDataUrl: null,
   scan: null,
   uin: null,
+  proveUin: null,
   enrolled: false,
   detailsLocked: false,
   recordStatus: null,
@@ -80,8 +83,32 @@ const empty: FlowState = {
 
 type FlowApi = FlowState & {
   update: (patch: Partial<FlowState>) => void;
+  setProveUin: (value: string) => void;
   reset: () => void;
 };
+
+/** Digits only, so a hyphen or a space does not make one registration number look like another. */
+export function registrationDigits(value: string | null | undefined) {
+  return (value ?? "").replace(/[\s-]/g, "");
+}
+
+export function sameRegistration(a: string | null | undefined, b: string | null | undefined) {
+  const left = registrationDigits(a);
+  const right = registrationDigits(b);
+  return left !== "" && left === right;
+}
+
+/** Prove number currently stored for this tab. Safe to read after the prove screen has unmounted. */
+export function storedProveDigits() {
+  try {
+    const raw = sessionStorage.getItem("register-id-flow");
+    if (!raw) return "";
+    const parsed = JSON.parse(raw) as { proveUin?: unknown };
+    return registrationDigits(typeof parsed.proveUin === "string" ? parsed.proveUin : "");
+  } catch {
+    return "";
+  }
+}
 
 const lockedDetailFields = new Set<string>(citizenFields);
 
@@ -92,6 +119,10 @@ export function identityIssued(state: { detailsLocked: boolean; enrolled: boolea
 
 function hydrate(parsed: Partial<FlowState>): FlowState {
   const next = { ...empty, ...parsed, verified: false };
+  if (!(next.proveUin ?? "").trim() && !next.enrolled && (next.uin ?? "").trim()) {
+    next.proveUin = next.uin;
+    next.uin = null;
+  }
   if (next.enrolled && (next.uin ?? "").trim()) next.detailsLocked = true;
   return next;
 }
@@ -99,7 +130,14 @@ function hydrate(parsed: Partial<FlowState>): FlowState {
 function allowedPatch(current: FlowState, patch: Partial<FlowState>) {
   const issued = identityIssued(current);
   return Object.fromEntries(
-    Object.entries(patch).filter(([key]) => key !== "detailsLocked" && !(issued && lockedDetailFields.has(key))),
+    Object.entries(patch).filter(([key, value]) => {
+      if (key === "detailsLocked") return false;
+      if (issued && lockedDetailFields.has(key)) return false;
+      if (issued && key === "uin" && !sameRegistration(typeof value === "string" ? value : "", current.uin)) {
+        return false;
+      }
+      return true;
+    }),
   ) as Partial<FlowState>;
 }
 
@@ -109,6 +147,7 @@ const FlowContext = createContext<FlowApi | null>(null);
 export function flowHoldsCitizenData(state: FlowState) {
   return Boolean(
     (state.uin ?? "").trim() ||
+      (state.proveUin ?? "").trim() ||
       state.fullName.trim() ||
       state.gender.trim() ||
       state.dateOfBirth.trim() ||
@@ -140,11 +179,26 @@ export function FlowProvider({ children }: { children: React.ReactNode }) {
     if (!saved) return empty;
     try {
       const parsed = JSON.parse(saved) as Partial<FlowState>;
-      return hydrate(parsed);
+      const next = hydrate(parsed);
+      const bareProveNumber = !(parsed.proveUin ?? "").trim() && !parsed.enrolled && Boolean((parsed.uin ?? "").trim());
+      if (bareProveNumber) {
+        sessionStorage.setItem("register-id-flow", JSON.stringify({ ...next, verified: false }));
+      }
+      return next;
     } catch {
       return empty;
     }
   });
+
+  useEffect(() => {
+    try {
+      const token = sessionStorage.getItem(ACTIVITY_TOKEN_KEY);
+      const subject = sessionStorage.getItem(ACTIVITY_UIN_KEY);
+      if ((token && !subject?.trim()) || (subject && !token?.trim())) clearActivityToken();
+    } catch {
+      // Private-mode storage can throw. A token without its UIN is still ignored on read.
+    }
+  }, []);
 
   useEffect(() => {
     function onPageShow(event: PageTransitionEvent) {
@@ -153,7 +207,10 @@ export function FlowProvider({ children }: { children: React.ReactNode }) {
       let activityGone = true;
       try {
         flowGone = sessionStorage.getItem("register-id-flow") == null;
-        activityGone = sessionStorage.getItem(ACTIVITY_TOKEN_KEY) == null;
+        const token = sessionStorage.getItem(ACTIVITY_TOKEN_KEY);
+        const subject = sessionStorage.getItem(ACTIVITY_UIN_KEY);
+        if ((token && !subject?.trim()) || (subject && !token?.trim())) clearActivityToken();
+        activityGone = !token?.trim() || !subject?.trim();
       } catch {
         flowGone = true;
         activityGone = true;
@@ -164,16 +221,35 @@ export function FlowProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("pageshow", onPageShow);
   }, []);
 
-  const api = useMemo<FlowApi>(
-    () => ({
+  const api = useMemo<FlowApi>(() => {
+    function update(patch: Partial<FlowState>) {
+      setState((current) => {
+        let nextPatch = allowedPatch(current, patch);
+        if ("proveUin" in patch) {
+          const incoming = typeof patch.proveUin === "string" ? patch.proveUin : "";
+          if (registrationDigits(incoming) !== registrationDigits(current.proveUin)) {
+            if (!sameRegistration(incoming, activityUin())) clearActivityToken();
+            nextPatch = {
+              ...nextPatch,
+              proveUin: incoming,
+              verified: false,
+              lastMessage: null,
+              lastDistance: null,
+              attemptsLeft: 3,
+            };
+          }
+        }
+        const next = { ...current, ...nextPatch };
+        if (current.detailsLocked || (next.enrolled && (next.uin ?? "").trim())) next.detailsLocked = true;
+        sessionStorage.setItem("register-id-flow", JSON.stringify({ ...next, verified: false }));
+        return next;
+      });
+    }
+    return {
       ...state,
-      update(patch) {
-        setState((current) => {
-          const next = { ...current, ...allowedPatch(current, patch) };
-          if (current.detailsLocked || (next.enrolled && (next.uin ?? "").trim())) next.detailsLocked = true;
-          sessionStorage.setItem("register-id-flow", JSON.stringify({ ...next, verified: false }));
-          return next;
-        });
+      update,
+      setProveUin(value: string) {
+        update({ proveUin: value });
       },
       reset() {
         try {
@@ -185,9 +261,8 @@ export function FlowProvider({ children }: { children: React.ReactNode }) {
         setState(empty);
         window.dispatchEvent(new Event(SESSION_CLEARED_EVENT));
       },
-    }),
-    [state],
-  );
+    };
+  }, [state]);
 
   return <FlowContext.Provider value={api}>{children}</FlowContext.Provider>;
 }

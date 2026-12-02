@@ -537,8 +537,10 @@ def _authenticate_check(check_id: str) -> dict[str, Any] | None:
 
 
 def _with_activity(response: AuthResponse, uin: str, check_id: str) -> AuthResponse:
+    """Record the check. The activity grant is the login for that UIN, so only a face match gets one."""
     response.checkId = check_id
-    response.activityToken = issue_grant(uin)
+    if response.isFaceMatch and response.compared:
+        response.activityToken = issue_grant(uin)
     return response
 
 
@@ -1411,7 +1413,6 @@ def enroll_citizen_endpoint(req: EnrollRequest, request: Request):
             mail,
         )
 
-    payload["activityToken"] = issue_grant(uin)
     payload["credentialTicket"] = consume_for_credentials(attempt)
     return payload
 
@@ -1667,7 +1668,7 @@ def lookup_registration(req: ProveLookup):
     not compare a face and does not record a face check.
     """
     uin = _registration_number(req.uin)
-    if get_idrepo_client().get_identity(uin) is None:
+    if get_idrepo_client().find_identity(uin) is None:
         return ProveLookupResult(found=False, message=citizen_message("ID-1"))
     return ProveLookupResult(found=True)
 
@@ -1686,7 +1687,7 @@ def authenticate_citizen_endpoint(req: AuthRequest, request: Request):
     proof of a live head turn.
     """
     idrepo = get_idrepo_client()
-    citizen = idrepo.get_identity(req.uin)
+    citizen = idrepo.find_identity(req.uin)
     check_id = _new_check_id()
     session_id = _auth_session(req)
     if not citizen:
@@ -1702,6 +1703,10 @@ def authenticate_citizen_endpoint(req: AuthRequest, request: Request):
             session_id=session_id,
         )
         raise HTTPException(status_code=404, detail=f"Citizen UIN '{req.uin}' not found in registry.")
+
+    stored_uin = str(citizen.get("uin") or "").strip()
+    if stored_uin and stored_uin != req.uin:
+        req = req.model_copy(update={"uin": stored_uin})
 
     if is_locked(req.uin):
         _record_check(

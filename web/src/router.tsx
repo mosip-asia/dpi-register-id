@@ -88,8 +88,8 @@ function afterScan(Screen: () => ReactNode, { allowEnrolled = false } = {}) {
 }
 
 function ProveCheck() {
-  const { uin } = useFlow();
-  if (!(uin ?? "").trim()) return <Navigate to="/prove/id" />;
+  const { proveUin } = useFlow();
+  if (!(proveUin ?? "").trim()) return <Navigate to="/prove/id" />;
   return <FaceCheck />;
 }
 

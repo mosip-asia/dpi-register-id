@@ -105,13 +105,13 @@ Create always calls `GET /api/idgenerator/uin`. A number typed on the prove scre
 
 After enroll succeeds, Ready draws a 1600×800 PNG. My ID draws that same PNG only when this session holds an issued number and `POST /api/prove/lookup` finds it in the registry. The left side is the name, the date of birth (`10 December 1815` from `YYYY-MM-DD`), and the registration number. The right side is a QR code whose payload is that number and nothing else. **Save ID card** downloads that PNG. The picture is drawn in the browser (`web/src/drawIdCard.ts`). It is not stored in IDRepo.
 
-A number typed only on Prove is not issued, so My ID does not look it up and does not draw it. With no issued number the page says "No ID yet". There is no card, no QR code, and no **Save ID card**. An issued number is looked up before anything is drawn. While that runs the page says "Checking this ID…". When the registry has the number, the card is drawn. When it does not, the page says "No ID with that number." When the lookup fails, the page says "The ID could not be checked. Try again." and offers **Try again**. None of those three states draw the card.
+A number typed only on Prove is not issued, so My ID does not look it up and does not draw it. With no issued number the page says "No ID yet". There is no card, no QR code, and no **Save ID card**. An issued number is looked up before anything is drawn. While that runs the page says "Checking this ID…". When the registry has the number, the card is drawn. When it does not, the page says "No ID with that number." and does not draw the card. When the lookup fails, the issued card stays on the page, the page says "The ID could not be checked. Try again.", and it offers **Try again**. A hyphenated grouping of the same digits is that same record. A record with different digits is not.
 
 The save control is the filled primary under the picture, the same width as the card, with a download icon. The caption stays centered above it. The button stays disabled until the picture has been drawn. The download itself is unchanged: `register-id-<uin>.png`.
 
 ### Shared machine
 
-The portal is meant to be opened on a machine several people use in turn. A visit lives in this tab only. `sessionStorage` key `register-id-flow` holds the form, the photo, and the registration number. `register-id-activity` holds the bearer token for My activity. Neither key is `localStorage`. Closing the tab drops both. Leaving the tab open does not.
+The portal is meant to be opened on a machine several people use in turn. A visit lives in this tab only. `sessionStorage` key `register-id-flow` holds the form, the photo, and the registration number. `register-id-activity` holds the bearer token for My activity, and `register-id-activity-uin` is the registration number that token belongs to. A token without that number is dropped. None of these keys is `localStorage`. Closing the tab drops them. Leaving the tab open does not.
 
 **Clear this browser for the next person** asks once, then **Yes, clear this browser**. That removes both keys, resets the in-memory visit, and replaces the page with the start screen. It does not call staff logout, so a desk session cookie stays. It does not delete the ID on the server. It cannot delete a PNG already saved in Downloads. The panel says both of those.
 
@@ -153,13 +153,35 @@ What stays visible and does nothing:
 
 Direct visits to `/enroll/details`, `/enroll/address`, and `/enroll/fix/$field` go back to `/id`.
 
-`flow.update` drops writes to the demographic fields: full name, date of birth, gender, email, phone, reference ID number, and every address line. Typing a different UIN on the prove screen, or clearing that field, does not open the forms again. The prove face check still uses the UIN on that screen.
+`flow.update` drops writes to the demographic fields: full name, date of birth, gender, email, phone, reference ID number, and every address line. Once an ID is issued, a later update cannot replace that UIN. Typing a different number on the prove screen stores it in `proveUin` and does not open the forms again. It does not replace the issued UIN, so the issued card keeps the issued name and number. **Use this ID** copies the issued number into `proveUin`. Changing that number drops the activity grant and the previous face-check result. The face check compares `proveUin` only. A failed face check does not return a grant and clears any grant this tab was holding, so My activity is not requested. My activity shows the issued name only when the grant is for that issued UIN.
 
 Before an ID is issued, details, address, review Edit, the fix screen, and the progress rail work as before. Ready still submits while the lock is off. The successful response is what turns it on. A UIN typed only for a face check, with `enrolled` still false, is not an issued ID, so **Update details** still opens the form.
 
 **Clear this browser** calls `reset()`, drops the session, and a new enrollment in that browser can edit details again. The registry record is unchanged.
 
 This is the citizen session only. Officer corrections on the desk still use `POST /api/citizens/{uin}/demographics`. That route is unchanged.
+
+## One registration number, one person
+
+Activity is a login for one registration number. The portal shows that person's card and that person's checks, and it does not show them for a number that was only typed or only failed a face check.
+
+`proveUin` in `web/src/flow.tsx` is the number on **Which ID is yours?**. `uin` is the number this session was issued. **Use this ID** copies the issued number into `proveUin`. Changing the typed number does not replace the issued number, the issued name, or the card. It drops the activity grant and the previous face-check result. The face check compares `proveUin` only. A response that arrives after the number has changed is ignored.
+
+`POST /api/enroll` does not return `activityToken`. `POST /api/authenticate` returns one only when a face was compared and matched (`isFaceMatch` and `compared`). The browser stores that token in `register-id-activity` and the number it belongs to in `register-id-activity-uin`. A token without the number is dropped and is not sent. A failed check clears both, so My activity is not requested. My activity, the verified screen, and the My ID link show the issued name only when the grant is for the issued number. A report for any other number is not rendered.
+
+`IDRepoClient.find_identity` resolves a lookup or a face check to one stored record. Spaces are ignored. A hyphenated grouping finds the digit form of that same number. A record whose own digits differ is not returned. The face check then uses the stored key, so the template and the grant cannot belong to a different number. My ID draws the issued card when that lookup finds the number, and also when the lookup cannot be completed. It does not draw the card when the registry says the number is absent. An enrol response with no registration number does not mark the session enrolled.
+
+These pytest assertions are the guard for that boundary. Keep them. Deleting one re-opens a way for the site to show the wrong person's checks, or to treat a failed proof as a login.
+
+| Test | What it locks |
+|---|---|
+| `test_grouped_registration_number_matches_the_stored_record` in `face_descriptor_test.py` | `8123-456-790` is the stored `8123456790`. The grant and `citizen.uin` are that stored number. |
+| `test_prove_lookup_rejects_an_unknown_uin_before_a_face_check` in `face_descriptor_test.py` | `8123-456-789` finds `8123456789`. `8123-456-780` does not. An unknown number is `found: false` and does not start a face check. |
+| `test_authenticate_different_face_does_not_match`, `test_authenticate_replayed_challenge_is_rejected`, `test_authenticate_hash_only_identity_asks_to_enroll_again`, and `test_image_path_still_never_matches_a_descriptor_identity` in `face_descriptor_test.py` | A mismatch, a replayed challenge, a record with no browser template, and the sweep path return no `activityToken`. |
+| `_enroll` in `face_descriptor_test.py` and `staff_flow_test.py`, and `_enroll_descriptor` in `staff_flow_test.py` and `action_log_api_test.py` | A successful enrol response has no `activityToken`. |
+| `test_citizen_activity_token_can_dispute_only_their_check` in `staff_flow_test.py` | A failed check has no token. `GET /api/me/activity` without a grant is 401. A matched grant is 401 on `/api/citizens` and on `/api/desk/session`, and 404 on another person's "not me" report. |
+| `test_match_failures_ask_was_this_you_only_at_three_tries` in `action_log_api_test.py` | One, two, and three failed checks return no token. The try count and "visit the office" are readable only with a token from a later face match. |
+| `test_authenticate_writes_a_permanent_check_without_the_descriptor` in `staff_flow_test.py` | The plaintext activity token is not written into the audit log. |
 
 ## Staff and operator roles
 

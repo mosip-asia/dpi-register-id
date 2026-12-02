@@ -102,7 +102,9 @@ def _enroll_descriptor(email: str, descriptors: list[list[float]]) -> str:
         },
     )
     assert response.status_code == 200, response.text
-    return response.json()["uin"]
+    body = response.json()
+    assert not body.get("activityToken")
+    return body["uin"]
 
 
 def _authenticate(uin: str, probe: list[float]) -> object:
@@ -155,39 +157,51 @@ def test_citizen_activity_has_message_and_device_without_network(isolated):
 
 
 def test_match_failures_ask_was_this_you_only_at_three_tries(isolated):
-    base = _descriptor(31)
-    other = _descriptor(99)
-    uin = _enroll_descriptor("checked@citizen.asia", [base])
+    """The try count is visible only after a face match.
 
-    def fail_once() -> dict:
-        response = _authenticate(uin, other)
+    Keep the assertion that each failed check has no `activityToken`, and that
+    `GET /api/me/activity` without a grant is 401. Reading the count from a
+    failed check is the leak these tests close.
+    """
+    def fail(uin: str) -> None:
+        response = _authenticate(uin, _descriptor(99))
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["verified"] is False
-        return body
+        assert body["isFaceMatch"] is False
+        assert not body.get("activityToken")
 
-    first = fail_once()
-    after_one = _activity(first["activityToken"])
+    def prove(seed: int, failures: int, *, camera: bool = False) -> tuple[str, dict]:
+        base = _descriptor(seed)
+        uin = _enroll_descriptor(f"tries-{seed}@citizen.asia", [base])
+        for index in range(failures):
+            if camera and index == 1:
+                camera_response = client.post(
+                    "/api/attempts",
+                    headers={"User-Agent": CHROME, "X-Forwarded-For": "203.0.113.8"},
+                    json={"kind": "camera", "reasonCode": "CAM-1", "detail": "permission denied"},
+                )
+                assert camera_response.status_code == 204
+            fail(uin)
+        denied = client.get("/api/me/activity")
+        assert denied.status_code == 401
+        matched = _authenticate(uin, _noisy(base, seed + 50))
+        assert matched.status_code == 200, matched.text
+        body = matched.json()
+        assert body["verified"] is True
+        assert body["activityToken"]
+        return uin, _activity(body["activityToken"])
+
+    once_uin, after_one = prove(31, 1)
+    assert after_one["uin"] == once_uin
     assert after_one["triesUsed"] == 1
     assert after_one["askWasThisYou"] is False
 
-    camera = client.post(
-        "/api/attempts",
-        headers={"User-Agent": CHROME, "X-Forwarded-For": "203.0.113.8"},
-        json={"kind": "camera", "reasonCode": "CAM-1", "detail": "permission denied"},
-    )
-    assert camera.status_code == 204
-    after_camera = _activity(first["activityToken"])
-    assert after_camera["triesUsed"] == 1
-    assert after_camera["askWasThisYou"] is False
-
-    fail_once()
-    after_two = _activity(first["activityToken"])
+    _, after_two = prove(32, 2)
     assert after_two["triesUsed"] == 2
     assert after_two["askWasThisYou"] is False
 
-    fail_once()
-    after_three = _activity(first["activityToken"])
+    uin, after_three = prove(33, 3, camera=True)
     assert after_three["triesUsed"] == 3
     assert after_three["askWasThisYou"] is True
     _assert_no_telemetry(after_three)
