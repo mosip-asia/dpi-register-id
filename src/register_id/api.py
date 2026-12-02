@@ -75,6 +75,7 @@ from register_id.face_descriptor import (
 from register_id.idrepo import get_idrepo_client
 from register_id.idrepo_client import IDRepoClient
 from register_id.keycloak import get_keycloak_client
+from register_id.oidc import DESK_SESSION_COOKIE_NAME
 from register_id import staff as staff_directory
 from register_id.liveness import create_liveness_challenge, evaluate_liveness
 from register_id.models import (
@@ -181,8 +182,15 @@ def create_face_challenge_endpoint(req: FaceChallengeRequest):
     return create_face_challenge(req.purpose)
 
 
-def _require_operator(authorization: str | None, allowed: frozenset[str]) -> str:
-    decision = authorize(authorization, allowed)
+def _require_operator(
+    authorization: str | None,
+    allowed: frozenset[str],
+    request: Request | None = None,
+) -> str:
+    desk_session_id = None
+    if request is not None:
+        desk_session_id = request.cookies.get(DESK_SESSION_COOKIE_NAME)
+    decision = authorize(authorization, allowed, desk_session_id=desk_session_id)
     if not decision.ok or decision.role is None or not decision.actor:
         raise HTTPException(status_code=decision.status_code or 401, detail=decision.reason)
     return decision.actor
@@ -603,6 +611,7 @@ def _with_email(payload: dict[str, Any], mail: EmailResult) -> dict[str, Any]:
 
 @router.get("/audit")
 def read_audit(
+    request: Request,
     authorization: str | None = Header(default=None),
     limit: int = 50,
     uin: str | None = None,
@@ -615,7 +624,7 @@ def read_audit(
     Officers may see ``source``, which includes the client IP. ``date`` is a
     UTC calendar day, ``YYYY-MM-DD``.
     """
-    _require_operator(authorization, VIEW_ROLES)
+    _require_operator(authorization, VIEW_ROLES, request)
     if date is not None and len(date) != 10:
         raise HTTPException(status_code=422, detail="date must be YYYY-MM-DD")
     if date is not None:
@@ -632,6 +641,7 @@ def read_audit(
 
 @router.get("/citizens", response_model=list[CitizenSummary])
 def list_citizens(
+    request: Request,
     authorization: str | None = Header(default=None),
     q: str | None = None,
 ):
@@ -641,7 +651,7 @@ def list_citizens(
     ``q`` keeps rows whose UIN, full name, or email contains that text.
     A query that misses the recent list is also tried as an exact UIN.
     """
-    _require_operator(authorization, VIEW_ROLES)
+    _require_operator(authorization, VIEW_ROLES, request)
     idrepo = get_idrepo_client()
     citizens = idrepo.list_identities(limit=50)
     needle = (q or "").strip()
@@ -657,11 +667,12 @@ def list_citizens(
 
 
 @router.get("/citizens/{uin}")
-def get_citizen(uin: str, authorization: str | None = Header(default=None)):
+def get_citizen(uin: str, request: Request,
+    authorization: str | None = Header(default=None)):
     """
     Retrieves a citizen demographic record by UIN. Face bytes stay off this read.
     """
-    actor = _require_operator(authorization, VIEW_ROLES)
+    actor = _require_operator(authorization, VIEW_ROLES, request)
     idrepo = get_idrepo_client()
     citizen = idrepo.get_identity(uin, include_biometrics=False)
     if not citizen:
@@ -679,9 +690,10 @@ def get_citizen(uin: str, authorization: str | None = Header(default=None)):
 
 
 @router.get("/citizens/{uin}/checks")
-def list_citizen_checks(uin: str, authorization: str | None = Header(default=None)):
+def list_citizen_checks(uin: str, request: Request,
+    authorization: str | None = Header(default=None)):
     """Identity checks for one citizen. Rows are audit records and contain no images."""
-    _require_operator(authorization, VIEW_ROLES)
+    _require_operator(authorization, VIEW_ROLES, request)
     idrepo = get_idrepo_client()
     citizen = idrepo.get_identity(uin, include_biometrics=False)
     if not citizen:
@@ -696,7 +708,7 @@ def update_citizen_demographics(
     request: Request,
     authorization: str | None = Header(default=None),
 ):
-    actor = _require_operator(authorization, CORRECT_ROLES)
+    actor = _require_operator(authorization, CORRECT_ROLES, request)
     idrepo = get_idrepo_client()
     saved = idrepo.update_demographics(uin, body.fullName, body.email)
     if not saved:
@@ -731,7 +743,7 @@ def set_citizen_login_disabled(
     request: Request,
     authorization: str | None = Header(default=None),
 ):
-    actor = _require_operator(authorization, CORRECT_ROLES)
+    actor = _require_operator(authorization, CORRECT_ROLES, request)
     event_name = "login_off" if body.disabled else "login_on"
     idrepo = get_idrepo_client()
     citizen = idrepo.get_identity(uin, include_biometrics=False)
@@ -798,7 +810,7 @@ def delete_citizen_face(
     request: Request,
     authorization: str | None = Header(default=None),
 ):
-    actor = _require_operator(authorization, ADMIN_ROLES)
+    actor = _require_operator(authorization, ADMIN_ROLES, request)
     idrepo = get_idrepo_client()
     saved = idrepo.delete_face(uin)
     if not saved:
@@ -834,7 +846,7 @@ def set_citizen_lock(
     authorization: str | None = Header(default=None),
 ):
     """Lock or unlock a UIN. The officer's reason is stored as text, not a catalog code."""
-    actor = _require_operator(authorization, _OFFICER_ROLES)
+    actor = _require_operator(authorization, _OFFICER_ROLES, request)
     idrepo = get_idrepo_client()
     citizen = idrepo.get_identity(uin, include_biometrics=False)
     if not citizen:
@@ -857,26 +869,29 @@ def set_citizen_lock(
 
 @router.get("/checks")
 def list_all_checks(
+    request: Request,
     authorization: str | None = Header(default=None),
     limit: int = Query(default=100, ge=1, le=500),
 ):
     """Authenticate events for every citizen, oldest first, capped at ``limit``."""
-    _require_operator(authorization, ADMIN_ROLES)
+    _require_operator(authorization, ADMIN_ROLES, request)
     return _authenticate_rows()[-limit:]
 
 
 @router.get("/staff")
-def list_staff(authorization: str | None = Header(default=None)):
-    _require_operator(authorization, ADMIN_ROLES)
+def list_staff(request: Request,
+    authorization: str | None = Header(default=None)):
+    _require_operator(authorization, ADMIN_ROLES, request)
     return staff_directory.list_members()
 
 
 @router.post("/staff")
 def create_staff(
     body: StaffCreate,
+    request: Request,
     authorization: str | None = Header(default=None),
 ):
-    actor = _require_operator(authorization, ADMIN_ROLES)
+    actor = _require_operator(authorization, ADMIN_ROLES, request)
     try:
         member = staff_directory.add_member(body.name, body.email, body.role)
     except ValueError as exc:
@@ -890,9 +905,10 @@ def create_staff(
 def delete_staff(
     member_id: str,
     body: ReasonBody,
+    request: Request,
     authorization: str | None = Header(default=None),
 ):
-    actor = _require_operator(authorization, ADMIN_ROLES)
+    actor = _require_operator(authorization, ADMIN_ROLES, request)
     removed = staff_directory.remove_member(member_id)
     if not removed:
         _mutation(actor, "staff", "failure", f"member {member_id} was not removed", "remove_staff", body.reason)
@@ -908,7 +924,7 @@ def change_staff_role(
     request: Request,
     authorization: str | None = Header(default=None),
 ):
-    actor = _require_operator(authorization, ADMIN_ROLES)
+    actor = _require_operator(authorization, ADMIN_ROLES, request)
     try:
         member = staff_directory.set_role(member_id, body.role)
     except ValueError as exc:
@@ -949,8 +965,12 @@ def change_staff_role(
 
 
 @router.get("/desk/session")
-def desk_session(authorization: str | None = Header(default=None)):
-    decision = authorize(authorization, VIEW_ROLES)
+def desk_session(request: Request, authorization: str | None = Header(default=None)):
+    decision = authorize(
+        authorization,
+        VIEW_ROLES,
+        desk_session_id=request.cookies.get(DESK_SESSION_COOKIE_NAME),
+    )
     if not decision.ok or decision.role is None or not decision.actor:
         raise HTTPException(status_code=decision.status_code or 401, detail=decision.reason)
     return {"role": decision.role, "actor": decision.actor}
@@ -1035,9 +1055,10 @@ def report_not_me(
 
 
 @router.get("/reports")
-def list_reports(authorization: str | None = Header(default=None)):
+def list_reports(request: Request,
+    authorization: str | None = Header(default=None)):
     """Activity reports for officers, oldest first. Rows contain no images."""
-    _require_operator(authorization, _OFFICER_ROLES)
+    _require_operator(authorization, _OFFICER_ROLES, request)
     return [
         event
         for event in list_events()
@@ -1053,7 +1074,7 @@ def open_report(
     authorization: str | None = Header(default=None),
 ):
     """Record that an officer opened one authenticate check."""
-    actor = _require_operator(authorization, _OFFICER_ROLES)
+    actor = _require_operator(authorization, _OFFICER_ROLES, request)
     check = _authenticate_check(check_id)
     if check is None:
         raise HTTPException(status_code=404, detail="Check not found.")
@@ -1080,7 +1101,7 @@ def mark_report_checked(
     authorization: str | None = Header(default=None),
 ):
     """Record an officer's review note. The reason is free text."""
-    actor = _require_operator(authorization, _OFFICER_ROLES)
+    actor = _require_operator(authorization, _OFFICER_ROLES, request)
     check = _authenticate_check(check_id)
     if check is None:
         raise HTTPException(status_code=404, detail="Check not found.")

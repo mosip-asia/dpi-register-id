@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from project.web import app
 from register_id import oidc
-from register_id.oidc import SESSION_COOKIE_NAME
+from register_id.oidc import DESK_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME
 
 client = TestClient(app)
 
@@ -113,6 +113,9 @@ def test_login_routes_are_registered():
     assert "/api/login/callback" in paths
     assert "/api/login/session" in paths
     assert "/api/login/logout" in paths
+    assert "/api/desk/login/start" in paths
+    assert "/api/desk/login/callback" in paths
+    assert "/api/desk/logout" in paths
 
 
 def test_start_redirects_with_pkce_and_does_not_call_keycloak():
@@ -376,3 +379,132 @@ def test_redis_outage_fails_start_without_memory_fallback(monkeypatch):
     assert "location" not in response.headers
     assert "Redis" in response.json()["detail"]
     assert oidc._STORE._memory._items == {}
+
+
+def _desk_start_query(return_to: str = "/desk") -> dict[str, str]:
+    response = client.get(
+        "/api/desk/login/start",
+        params={"return_to": return_to},
+        follow_redirects=False,
+    )
+    assert response.status_code == 302
+    parsed = urlparse(response.headers["location"])
+    assert parsed.path == "/auth/realms/mosip/protocol/openid-connect/auth"
+    query = parse_qs(parsed.query)
+    return {key: values[0] for key, values in query.items()}
+
+
+def _desk_callback(query: dict[str, str], payload: dict):
+    captured: dict = {}
+
+    def fake_post(url, data=None, timeout=None, allow_redirects=None):
+        captured["url"] = url
+        captured["data"] = dict(data or {})
+        return _TokenResponse(200, payload)
+
+    with patch("register_id.oidc.requests.post", side_effect=fake_post) as post:
+        response = client.get(
+            "/api/desk/login/callback",
+            params={"code": AUTH_CODE, "state": query["state"]},
+            follow_redirects=False,
+        )
+    assert post.call_count == 1
+    assert captured["data"]["redirect_uri"] == "http://localhost:8000/api/desk/login/callback"
+    captured["response"] = response
+    return captured
+
+
+def test_desk_start_uses_desk_redirect_and_safe_return():
+    query = _desk_start_query("/admin")
+    assert query["client_id"] == "register-id-public"
+    assert query["redirect_uri"] == "http://localhost:8000/api/desk/login/callback"
+    assert query["code_challenge_method"] == "S256"
+    unsafe = _desk_start_query("https://evil.example/phish")
+    assert unsafe["state"] != query["state"]
+
+
+def test_desk_callback_sets_cookie_and_authorizes_citizens(monkeypatch):
+    monkeypatch.setenv("REGISTER_ID_OPERATOR_TOKEN", "")
+    query = _desk_start_query("/admin")
+    access = _jwt(
+        {
+            "sub": "officer-sub",
+            "email": "officer.desk@register.test",
+            "preferred_username": "officer.desk@register.test",
+            "realm_access": {"roles": ["officer", "offline_access"]},
+        }
+    )
+    captured = _desk_callback(
+        query,
+        {
+            "access_token": access,
+            "id_token": _jwt({"sub": "officer-sub", "email": "officer.desk@register.test"}),
+            "expires_in": 120,
+        },
+    )
+    response = captured["response"]
+    assert response.status_code == 302
+    assert response.headers["location"] == "/admin"
+    _assert_no_secrets(response, ACCESS_TOKEN, AUTH_CODE, access)
+
+    cookie = SimpleCookie()
+    cookie.load(response.headers["set-cookie"])
+    morsel = cookie[DESK_SESSION_COOKIE_NAME]
+    assert morsel["httponly"] is True
+    stored = json.loads(oidc._STORE.get(f"desk-session:{morsel.value}"))
+    assert stored == {
+        "subject": "officer-sub",
+        "email": "officer.desk@register.test",
+        "role": "officer",
+    }
+
+    session = client.get("/api/desk/session")
+    assert session.status_code == 200
+    assert session.json() == {"role": "officer", "actor": "officer.desk@register.test"}
+
+    denied = client.get("/api/staff")
+    assert denied.status_code == 403
+
+    logout = client.post("/api/desk/logout")
+    assert logout.status_code == 200
+    assert client.get("/api/desk/session").status_code == 401
+
+
+def test_desk_callback_requires_officer_or_admin_role():
+    query = _desk_start_query()
+    access = _jwt(
+        {
+            "sub": "citizen-sub",
+            "email": "citizen@register.test",
+            "realm_access": {"roles": ["citizen"]},
+        }
+    )
+    captured = _desk_callback(
+        query,
+        {"access_token": access, "id_token": _jwt({"sub": "citizen-sub"}), "expires_in": 90},
+    )
+    assert captured["response"].status_code == 502
+    assert DESK_SESSION_COOKIE_NAME not in captured["response"].headers.get("set-cookie", "")
+
+
+def test_desk_prefers_admin_when_both_roles_present():
+    query = _desk_start_query()
+    access = _jwt(
+        {
+            "sub": "admin-sub",
+            "email": "admin@register.test",
+            "realm_access": {"roles": ["officer", "admin"]},
+        }
+    )
+    captured = _desk_callback(
+        query,
+        {
+            "access_token": access,
+            "id_token": _jwt({"sub": "admin-sub", "email": "admin@register.test"}),
+            "expires_in": 90,
+        },
+    )
+    assert captured["response"].status_code == 302
+    session = client.get("/api/desk/session")
+    assert session.status_code == 200
+    assert session.json()["role"] == "admin"

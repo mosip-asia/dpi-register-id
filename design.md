@@ -55,7 +55,7 @@ Motion is opacity and color, 140–180ms, with `--ease-out` for reveals. `prefer
 
 ## Chrome
 
-The header is a white bar with the AIT name, a short rule, and the `register-id` wordmark. The portal nav sits on the right: Enroll, Prove, My ID, Desk. On a narrow screen the header stacks and the nav wraps. The lime band is the only color in the chrome.
+The header is a white bar with the AIT name, a short rule, and the `register-id` wordmark. The portal nav sits on the right: Enroll, Prove, My ID, Desk, Admin. On a narrow screen the header stacks and the nav wraps. The lime band is the only color in the chrome.
 
 `Frame` is the page shell. Citizen steps keep the progress rail. Help and other interruptions use the same shell without the rail. Desk and activity pass `wide` so the column can grow to `76rem`. Below 900px the wide frame becomes a single column and the home path tiles stack.
 
@@ -76,18 +76,18 @@ This is the citizen's own check log for the browser session. Without a token the
 
 With a token it shows the UIN, a status (Active, or Visit the office when an officer has to look), counts for checks, tries used out of 3, and reports. Each row is Created, Passed, Failed, or Reported, with the time and device. The latest face check that has not been disputed can be sent to an officer with a short note. The empty state says a face check will show up here.
 
-## Desk (`/desk`)
+## Desk (`/desk`) and Admin (`/admin`)
 
-Same visual system, full width. Staff sign in with a desk token kept in `sessionStorage`. An unrecognized token clears the session and says it was not recognized.
+Same visual system, full width. Staff sign in through Keycloak hosted login (username preferably email, plus password). The browser hits `/api/desk/login/start`, Keycloak returns to `/api/desk/login/callback`, and an HttpOnly desk session cookie carries the realm role `officer` or `admin`. Sign-out clears that cookie. Bearer operator and legacy staff tokens still work for automation.
 
-Officers and custodians can open a person and must give a reason of at least three characters before a write:
+**Officer desk (`/desk`)** is citizen work: search, open a person, activity log, and reports. Officers and custodians must give a reason of at least three characters before a write:
 
 - Correct name and email.
 - Turn login on or off.
 - Lock or unlock the ID.
-- Remove a saved face.
+- Remove a saved face (admin/custodian only on this page).
 
-The same page has the activity log for one person, the queue of citizen reports (open, then mark checked), the staff list, and all checks. Admins and custodians add or remove staff and change roles. Officers do not manage staff. A newly issued staff token is shown once so it can be copied.
+**Admin console (`/admin`)** is staff and global checks. Admins add or remove staff and change directory roles. New staff are expected to sign in with Keycloak using that email and the matching realm role. A fallback desk token may still be shown once for automation.
 
 ## Lab page
 

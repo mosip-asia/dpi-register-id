@@ -72,6 +72,8 @@ keycloak:
   oidcClientId: ""
   ## https://register.<domain>/api/login/callback
   redirectUri: ""
+  ## https://register.<domain>/api/desk/login/callback — derived from redirectUri when empty
+  deskRedirectUri: ""
 
 ## Mail. Required. Use off to leave the container value empty, which skips sending.
 ## A real provider, sender, host, or user is passed through unchanged.

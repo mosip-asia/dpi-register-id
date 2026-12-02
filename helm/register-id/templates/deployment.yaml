@@ -96,6 +96,10 @@ spec:
               value: {{ required "keycloak.oidcClientId is required" .Values.keycloak.oidcClientId | quote }}
             - name: KEYCLOAK_OIDC_REDIRECT_URI
               value: {{ required "keycloak.redirectUri is required" .Values.keycloak.redirectUri | quote }}
+            {{- if .Values.keycloak.deskRedirectUri }}
+            - name: KEYCLOAK_DESK_REDIRECT_URI
+              value: {{ .Values.keycloak.deskRedirectUri | quote }}
+            {{- end }}
             - name: REGISTER_ID_COOKIE_SECURE
               value: {{ required "cookieSecure is required" .Values.cookieSecure | quote }}
             - name: REGISTER_ID_OPERATOR_ROLE

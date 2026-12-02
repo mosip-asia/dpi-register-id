@@ -88,6 +88,7 @@ async function requestJson<T>(
 ): Promise<T> {
   const response = await fetch(url, {
     method,
+    credentials: "include",
     headers: {
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...headers,
@@ -110,7 +111,21 @@ function bearer(token: string): Record<string, string> {
 }
 
 export const ACTIVITY_TOKEN_KEY = "register-id-activity";
+/** @deprecated Desk auth uses the Keycloak session cookie. Kept for local bearer fallbacks. */
 export const DESK_TOKEN_KEY = "register-id-desk-token";
+
+function deskAuth(token?: string | null): Record<string, string> | undefined {
+  const value = typeof token === "string" ? token.trim() : "";
+  return value ? bearer(value) : undefined;
+}
+
+export function deskLoginUrl(returnTo: "/desk" | "/admin" = "/desk") {
+  return `/api/desk/login/start?return_to=${encodeURIComponent(returnTo)}`;
+}
+
+export function deskLogout() {
+  return requestJson<{ status?: string }>("POST", "/api/desk/logout");
+}
 
 export function saveActivityToken(token: string | null | undefined) {
   if (typeof token !== "string" || token.trim() === "") return;
@@ -315,7 +330,7 @@ export type StaffMember = {
   role: string;
 };
 
-export type StaffCreated = StaffMember & { token: string };
+export type StaffCreated = StaffMember & { token?: string };
 
 export type ActivityReport = {
   uin?: string;
@@ -498,72 +513,86 @@ function readDisputes(value: unknown): string[] {
   return ids;
 }
 
-export function deskSession(token: string) {
-  return requestJson<{ role?: unknown }>("GET", "/api/desk/session", undefined, bearer(token)).then((body) => {
+export function deskSession(token?: string | null) {
+  return requestJson<{ role?: unknown; actor?: unknown }>(
+    "GET",
+    "/api/desk/session",
+    undefined,
+    deskAuth(token),
+  ).then((body) => {
     const role = body && typeof body.role === "string" ? body.role.trim() : "";
     if (!role) throw new ApiError(502, "The desk session did not include a role.");
-    return { role };
+    const actor = body && typeof body.actor === "string" ? body.actor.trim() : "";
+    return { role, actor };
   });
 }
 
-export async function searchCitizens(token: string, query: string) {
+export async function searchCitizens(query: string, token?: string | null) {
   const body = await requestJson<unknown>(
     "GET",
     `/api/citizens?q=${encodeURIComponent(query)}`,
     undefined,
-    bearer(token),
+    deskAuth(token),
   );
   return readRows(body).map(readCitizenSummary).filter((row): row is CitizenSummary => row !== null);
 }
 
-export async function getCitizen(token: string, uin: string) {
+export async function getCitizen(uin: string, token?: string | null) {
   const body = await requestJson<unknown>(
     "GET",
     `/api/citizens/${encodeURIComponent(uin)}`,
     undefined,
-    bearer(token),
+    deskAuth(token),
   );
   const citizen = readCitizen(body);
   if (!citizen) throw new ApiError(502, "The person record could not be read.");
   return citizen;
 }
 
-export async function getCitizenChecks(token: string, uin: string) {
+export async function getCitizenChecks(uin: string, token?: string | null) {
   const body = await requestJson<unknown>(
     "GET",
     `/api/citizens/${encodeURIComponent(uin)}/checks`,
     undefined,
-    bearer(token),
+    deskAuth(token),
   );
   return readRows(body).map(readCheck).filter((row): row is IdentityCheck => row !== null);
 }
 
 export function updateDemographics(
-  token: string,
   uin: string,
   input: { fullName: string; email: string; reason: string },
+  token?: string | null,
 ) {
   return postJson<{ uin?: string; fullName?: string; email?: string }>(
     `/api/citizens/${encodeURIComponent(uin)}/demographics`,
     input,
-    bearer(token),
+    deskAuth(token),
   );
 }
 
-export function setLoginDisabled(token: string, uin: string, input: { disabled: boolean; reason: string }) {
+export function setLoginDisabled(
+  uin: string,
+  input: { disabled: boolean; reason: string },
+  token?: string | null,
+) {
   return postJson<{ uin?: string; loginDisabled?: boolean }>(
     `/api/citizens/${encodeURIComponent(uin)}/login-disabled`,
     input,
-    bearer(token),
+    deskAuth(token),
   );
 }
 
 export async function setCitizenLock(
-  token: string,
   uin: string,
   input: { locked: boolean; reason: string },
+  token?: string | null,
 ): Promise<LockState> {
-  const body = await postJson<unknown>(`/api/citizens/${encodeURIComponent(uin)}/lock`, input, bearer(token));
+  const body = await postJson<unknown>(
+    `/api/citizens/${encodeURIComponent(uin)}/lock`,
+    input,
+    deskAuth(token),
+  );
   if (!body || typeof body !== "object" || typeof (body as { locked?: unknown }).locked !== "boolean") {
     throw new ApiError(502, "The lock state was not returned.");
   }
@@ -571,50 +600,54 @@ export async function setCitizenLock(
   return { uin: readText(row.uin) ?? uin, locked: row.locked };
 }
 
-export function deleteSavedFace(token: string, uin: string, reason: string) {
+export function deleteSavedFace(uin: string, reason: string, token?: string | null) {
   return postJson<{ uin?: string }>(
     `/api/citizens/${encodeURIComponent(uin)}/delete-face`,
     { reason },
-    bearer(token),
+    deskAuth(token),
   );
 }
 
-export async function listStaff(token: string) {
-  const body = await requestJson<unknown>("GET", "/api/staff", undefined, bearer(token));
+export async function listStaff(token?: string | null) {
+  const body = await requestJson<unknown>("GET", "/api/staff", undefined, deskAuth(token));
   return readRows(body).map(readStaff).filter((row): row is StaffMember => row !== null);
 }
 
 export async function addStaff(
-  token: string,
   input: { name: string; email: string; role: "officer" | "admin"; reason: string },
+  token?: string | null,
 ) {
-  const body = await postJson<unknown>("/api/staff", input, bearer(token));
+  const body = await postJson<unknown>("/api/staff", input, deskAuth(token));
   const member = readStaff(body);
   const issued =
     body && typeof body === "object" ? readText((body as { token?: unknown }).token) : null;
-  if (!member || !issued) throw new ApiError(502, "The staff token was not returned.");
-  return { ...member, token: issued };
+  if (!member) throw new ApiError(502, "The staff record was not returned.");
+  return issued ? { ...member, token: issued } : member;
 }
 
-export function removeStaff(token: string, id: string, reason: string) {
+export function removeStaff(id: string, reason: string, token?: string | null) {
   return requestJson<unknown>(
     "DELETE",
     `/api/staff/${encodeURIComponent(id)}`,
     { reason },
-    bearer(token),
+    deskAuth(token),
   );
 }
 
-export function setStaffRole(token: string, id: string, input: { role: "officer" | "admin"; reason: string }) {
-  return postJson<unknown>(`/api/staff/${encodeURIComponent(id)}/role`, input, bearer(token));
+export function setStaffRole(
+  id: string,
+  input: { role: "officer" | "admin"; reason: string },
+  token?: string | null,
+) {
+  return postJson<unknown>(`/api/staff/${encodeURIComponent(id)}/role`, input, deskAuth(token));
 }
 
-export async function listChecks(token: string) {
-  const body = await requestJson<unknown>("GET", "/api/checks", undefined, bearer(token));
+export async function listChecks(token?: string | null) {
+  const body = await requestJson<unknown>("GET", "/api/checks", undefined, deskAuth(token));
   return readRows(body).map(readCheck).filter((row): row is IdentityCheck => row !== null);
 }
 
-export async function searchAudit(token: string, query: AuditQuery) {
+export async function searchAudit(query: AuditQuery, token?: string | null) {
   const params = new URLSearchParams();
   const uin = query.uin?.trim() ?? "";
   const appCode = query.appCode?.trim() ?? "";
@@ -629,31 +662,31 @@ export async function searchAudit(token: string, query: AuditQuery) {
     "GET",
     `/api/audit${search ? `?${search}` : ""}`,
     undefined,
-    bearer(token),
+    deskAuth(token),
   );
   return readRows(body).map(readCheck).filter((row): row is IdentityCheck => row !== null);
 }
 
-export async function listReports(token: string) {
-  const body = await requestJson<unknown>("GET", "/api/reports", undefined, bearer(token));
+export async function listReports(token?: string | null) {
+  const body = await requestJson<unknown>("GET", "/api/reports", undefined, deskAuth(token));
   return readRows(body).map(readReport).filter((row): row is CitizenReport => row !== null);
 }
 
-export async function openReport(token: string, checkId: string) {
+export async function openReport(checkId: string, token?: string | null) {
   const body = await requestJson<unknown>(
     "POST",
     `/api/reports/${encodeURIComponent(checkId)}/open`,
     undefined,
-    bearer(token),
+    deskAuth(token),
   );
   return readReportAction(checkId, body);
 }
 
-export async function markReportChecked(token: string, checkId: string, reason: string) {
+export async function markReportChecked(checkId: string, reason: string, token?: string | null) {
   const body = await postJson<unknown>(
     `/api/reports/${encodeURIComponent(checkId)}/checked`,
     { reason },
-    bearer(token),
+    deskAuth(token),
   );
   return readReportAction(checkId, body);
 }

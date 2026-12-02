@@ -9,14 +9,19 @@ holds the subject, an optional uin, and the session TTL. Keycloak's
 access token is read for claims during the exchange and is not written
 to the login store. HTTP responses never include that token.
 
+Staff desk and admin use the same PKCE exchange on a separate redirect and
+cookie. The desk session stores subject, email (preferred username), and
+the realm role ``officer`` or ``admin``. Keycloak's access token is not kept.
+
 Pending verifiers and sessions use one small process-local dict when
 REDIS_URL is unset, which is enough for a single process and for tests.
 When REDIS_URL is set, those same keys are stored in Redis so a process
 restart can still finish the code exchange:
 
-- ``register-id:oidc:state:{state}`` — PKCE code_verifier
-- ``register-id:oidc:session:{session_id}`` — server session (subject,
-  optional uin). Expiry is the key TTL.
+- ``register-id:oidc:state:{state}`` — PKCE code_verifier (citizen)
+- ``register-id:oidc:session:{session_id}`` — citizen session
+- ``register-id:oidc:desk-state:{state}`` — desk verifier + return path
+- ``register-id:oidc:desk-session:{session_id}`` — staff session
 
 A configured Redis that cannot be reached fails the call. The in-memory
 dict is not a fallback.
@@ -43,9 +48,12 @@ from register_id.idrepo_client import _http_timeout, inprocess_fallback_enabled
 logger = logging.getLogger(__name__)
 
 SESSION_COOKIE_NAME = "register_id_session"
+DESK_SESSION_COOKIE_NAME = "register_id_desk_session"
 _STATE_TTL_SECONDS = 600
 _DEFAULT_SESSION_TTL_SECONDS = 3600
 _REDIS_KEY_PREFIX = "register-id:oidc:"
+_STAFF_ROLES = frozenset({"officer", "admin"})
+_SAFE_RETURN_PATHS = frozenset({"/desk", "/admin"})
 
 
 class OidcError(Exception):
@@ -74,6 +82,16 @@ class SessionResult:
     subject: str
     uin: str | None
     max_age: int
+
+
+@dataclass(frozen=True)
+class DeskSessionResult:
+    session_id: str
+    subject: str
+    email: str
+    role: str
+    max_age: int
+    return_to: str
 
 
 class _MemoryBackend:
@@ -288,6 +306,116 @@ def destroy_session(session_id: str | None) -> None:
         _STORE.delete(f"session:{session_id}")
 
 
+def begin_desk_authorization(return_to: str = "/desk") -> str:
+    """
+    Build the Keycloak authorization URL for staff desk or admin login.
+
+    ``return_to`` must be ``/desk`` or ``/admin``. Raises OidcConfigError when
+    the client id or desk redirect URI is missing.
+    """
+    client_id = _required("KEYCLOAK_OIDC_CLIENT_ID")
+    redirect_uri = _desk_redirect_uri()
+    safe_return = _safe_return_to(return_to)
+    state = secrets.token_urlsafe(32)
+    verifier, challenge = _pkce_pair()
+    pending = json.dumps(
+        {"verifier": verifier, "return_to": safe_return},
+        separators=(",", ":"),
+    )
+    _STORE.set(f"desk-state:{state}", pending, _STATE_TTL_SECONDS)
+    query = urlencode(
+        {
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "scope": "openid",
+            "state": state,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+        }
+    )
+    realm = quote(_realm(), safe="")
+    return f"{_keycloak_public_base()}/realms/{realm}/protocol/openid-connect/auth?{query}"
+
+
+def establish_desk_session(code: str, state: str) -> DeskSessionResult:
+    """
+    Exchange a staff authorization code and store email plus officer/admin role.
+
+    The access token is required for claims and is not stored or returned.
+    """
+    if not code or not state:
+        raise OidcRequestError("Missing authorization code or state")
+    raw = _STORE.pop(f"desk-state:{state}")
+    if not raw:
+        raise OidcRequestError("Unknown or expired login state")
+    try:
+        pending = json.loads(raw)
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise OidcRequestError("Unknown or expired login state") from exc
+    if not isinstance(pending, dict):
+        raise OidcRequestError("Unknown or expired login state")
+    verifier = pending.get("verifier")
+    if not isinstance(verifier, str) or not verifier:
+        raise OidcRequestError("Unknown or expired login state")
+    return_to = _safe_return_to(str(pending.get("return_to") or "/desk"))
+
+    payload = _exchange_code(code, verifier, redirect_uri=_desk_redirect_uri())
+    access_token = payload.get("access_token")
+    if not isinstance(access_token, str) or not access_token:
+        raise OidcExchangeError("Sign-in could not be completed")
+
+    subject, email, role = _staff_claims(payload)
+    record = {"subject": subject, "email": email, "role": role}
+    session_id = secrets.token_urlsafe(32)
+    max_age = _session_ttl(payload)
+    _STORE.set(f"desk-session:{session_id}", json.dumps(record, separators=(",", ":")), max_age)
+    logger.info("OIDC desk session established")
+    return DeskSessionResult(
+        session_id=session_id,
+        subject=subject,
+        email=email,
+        role=role,
+        max_age=max_age,
+        return_to=return_to,
+    )
+
+
+def load_desk_session(session_id: str | None) -> dict[str, str] | None:
+    """Return subject, email, and role for a desk session id."""
+    if not session_id:
+        return None
+    raw = _STORE.get(f"desk-session:{session_id}")
+    if raw is None:
+        return None
+    try:
+        data = json.loads(raw)
+        subject = data["subject"]
+        email = data["email"]
+        role = data["role"]
+    except (json.JSONDecodeError, KeyError, TypeError):
+        _STORE.delete(f"desk-session:{session_id}")
+        return None
+    if not isinstance(data, dict):
+        return None
+    if not isinstance(subject, str) or not subject:
+        return None
+    if not isinstance(email, str) or not email:
+        return None
+    if not isinstance(role, str) or role.strip().lower() not in _STAFF_ROLES:
+        return None
+    return {
+        "subject": subject,
+        "email": email,
+        "role": role.strip().lower(),
+    }
+
+
+def destroy_desk_session(session_id: str | None) -> None:
+    if session_id:
+        _STORE.delete(f"desk-session:{session_id}")
+
+
 def cookie_secure() -> bool:
     """
     Secure cookie flag.
@@ -301,14 +429,14 @@ def cookie_secure() -> bool:
     return os.getenv("ENVIRONMENT", "dev").lower() != "dev"
 
 
-def _exchange_code(code: str, verifier: str) -> dict[str, Any]:
+def _exchange_code(code: str, verifier: str, *, redirect_uri: str | None = None) -> dict[str, Any]:
     client_id = _required("KEYCLOAK_OIDC_CLIENT_ID")
-    redirect_uri = _required("KEYCLOAK_OIDC_REDIRECT_URI")
+    resolved_redirect = redirect_uri or _required("KEYCLOAK_OIDC_REDIRECT_URI")
     secret = os.getenv("KEYCLOAK_OIDC_CLIENT_SECRET", "").strip()
     form = {
         "grant_type": "authorization_code",
         "code": code,
-        "redirect_uri": redirect_uri,
+        "redirect_uri": resolved_redirect,
         "client_id": client_id,
         "code_verifier": verifier,
     }
@@ -346,6 +474,64 @@ def _identity_claims(payload: dict[str, Any]) -> tuple[str, str | None]:
     if uin is None:
         uin = _uin_claim(access_claims)
     return subject, uin
+
+
+def _staff_claims(payload: dict[str, Any]) -> tuple[str, str, str]:
+    id_claims = _jwt_claims(payload.get("id_token"))
+    access_claims = _jwt_claims(payload.get("access_token"))
+    subject = id_claims.get("sub")
+    if not isinstance(subject, str) or not subject:
+        subject = access_claims.get("sub")
+    if not isinstance(subject, str) or not subject:
+        raise OidcExchangeError("Sign-in could not be completed")
+    email = _staff_email(id_claims) or _staff_email(access_claims)
+    if not email:
+        raise OidcExchangeError("Sign-in did not include an email or username")
+    role = _staff_role(access_claims) or _staff_role(id_claims)
+    if not role:
+        raise OidcExchangeError("Sign-in did not include an officer or admin role")
+    return subject, email, role
+
+
+def _staff_email(claims: dict[str, Any]) -> str | None:
+    email = claims.get("email")
+    if isinstance(email, str) and email.strip():
+        return email.strip()
+    preferred = claims.get("preferred_username")
+    if isinstance(preferred, str) and preferred.strip():
+        return preferred.strip()
+    return None
+
+
+def _staff_role(claims: dict[str, Any]) -> str | None:
+    roles: set[str] = set()
+    realm = claims.get("realm_access")
+    if isinstance(realm, dict):
+        raw = realm.get("roles")
+        if isinstance(raw, list):
+            roles.update(str(item).strip().lower() for item in raw if item is not None)
+    if "admin" in roles:
+        return "admin"
+    if "officer" in roles:
+        return "officer"
+    return None
+
+
+def _safe_return_to(value: str) -> str:
+    path = (value or "").strip() or "/desk"
+    if path in _SAFE_RETURN_PATHS:
+        return path
+    return "/desk"
+
+
+def _desk_redirect_uri() -> str:
+    specific = os.getenv("KEYCLOAK_DESK_REDIRECT_URI", "").strip()
+    if specific:
+        return specific
+    citizen = os.getenv("KEYCLOAK_OIDC_REDIRECT_URI", "").strip()
+    if citizen.endswith("/api/login/callback"):
+        return citizen[: -len("/api/login/callback")] + "/api/desk/login/callback"
+    raise OidcConfigError("KEYCLOAK_DESK_REDIRECT_URI is not configured")
 
 
 def _uin_claim(claims: dict[str, Any]) -> str | None:

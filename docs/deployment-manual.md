@@ -28,9 +28,9 @@ This chart does not create clients, roles, or secrets. The Kit creates them in t
 
 **Admin client.** Confidential client, `client_credentials` only. `keycloak.adminClientId` is the client id. `KEYCLOAK_ADMIN_CLIENT_SECRET` is the matching key in `existingSecret`. Assign only the realm-management roles `manage-users` and `view-users`. The process uses this account to create the citizen user after enrolment. It does not use the master realm or a password grant.
 
-**Login client.** This is the browser client, `keycloak.oidcClientId`. The flow is authorization code with PKCE (S256). The valid redirect URI is `keycloak.redirectUri`, which must be `https://register.<domain>/api/login/callback` and must match the client in Keycloak exactly. Leave `KEYCLOAK_OIDC_CLIENT_SECRET` empty for a public PKCE client. A non-empty secret makes the token exchange send that secret.
+**Login client.** This is the browser client, `keycloak.oidcClientId`. The flow is authorization code with PKCE (S256). Valid redirect URIs must include the citizen callback `https://register.<domain>/api/login/callback` and the staff callback `https://register.<domain>/api/desk/login/callback` (or set `KEYCLOAK_DESK_REDIRECT_URI`). Leave `KEYCLOAK_OIDC_CLIENT_SECRET` empty for a public PKCE client. A non-empty secret makes the token exchange send that secret.
 
-Desk officers do not use a separate Keycloak client. The desk reads `REGISTER_ID_OPERATOR_TOKEN`. `operatorRole` is `reader` or `custodian`. An empty token denies those routes.
+Desk officers and admins sign in through that same client. Keycloak shows the hosted username (prefer email) and password form. Realm roles must include `officer` or `admin`. The app stores an HttpOnly desk session cookie after the callback. `REGISTER_ID_OPERATOR_TOKEN` remains for automation; `operatorRole` is `reader` or `custodian`. An empty token denies the bearer path only.
 
 ### Redis
 

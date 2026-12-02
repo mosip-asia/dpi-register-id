@@ -1,9 +1,10 @@
-"""Citizen Keycloak login routes. Responses carry a session id, not a Keycloak access token."""
+"""Citizen and staff Keycloak login routes. Responses carry a session id, not a Keycloak access token."""
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from register_id.oidc import (
+    DESK_SESSION_COOKIE_NAME,
     SESSION_COOKIE_NAME,
     OidcConfigError,
     OidcError,
@@ -11,9 +12,13 @@ from register_id.oidc import (
     OidcRequestError,
     OidcStoreError,
     begin_authorization,
+    begin_desk_authorization,
     cookie_secure,
+    destroy_desk_session,
     destroy_session,
+    establish_desk_session,
     establish_session,
+    load_desk_session,
     load_session,
 )
 
@@ -54,6 +59,28 @@ def _clear_session_cookie(response: JSONResponse) -> None:
     )
 
 
+def _set_desk_cookie(response: RedirectResponse | JSONResponse, session_id: str, max_age: int) -> None:
+    response.set_cookie(
+        key=DESK_SESSION_COOKIE_NAME,
+        value=session_id,
+        max_age=max_age,
+        httponly=True,
+        secure=cookie_secure(),
+        samesite="lax",
+        path="/",
+    )
+
+
+def _clear_desk_cookie(response: JSONResponse) -> None:
+    response.delete_cookie(
+        key=DESK_SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        secure=cookie_secure(),
+        samesite="lax",
+    )
+
+
 @router.get("/login/start")
 def login_start():
     """Redirect the browser to the Keycloak authorization endpoint."""
@@ -62,6 +89,42 @@ def login_start():
     except OidcError as exc:
         raise _http_error(exc) from exc
     return RedirectResponse(authorization_url, status_code=302)
+
+
+@router.get("/desk/login/start")
+def desk_login_start(return_to: str = "/desk"):
+    """Redirect staff to Keycloak. They sign in with username (email) and password there."""
+    try:
+        authorization_url = begin_desk_authorization(return_to)
+    except OidcError as exc:
+        raise _http_error(exc) from exc
+    return RedirectResponse(authorization_url, status_code=302)
+
+
+@router.get("/desk/login/callback")
+def desk_login_callback(code: str = "", state: str = ""):
+    """Exchange the staff code, set the desk cookie, and return to /desk or /admin."""
+    try:
+        result = establish_desk_session(code, state)
+    except OidcError as exc:
+        raise _http_error(exc) from exc
+    response = RedirectResponse(result.return_to, status_code=302)
+    response.headers["Cache-Control"] = "no-store"
+    _set_desk_cookie(response, result.session_id, result.max_age)
+    return response
+
+
+@router.post("/desk/logout")
+def desk_logout(request: Request):
+    """Delete the desk session and clear the desk cookie."""
+    try:
+        destroy_desk_session(request.cookies.get(DESK_SESSION_COOKIE_NAME))
+    except OidcError as exc:
+        raise _http_error(exc) from exc
+    response = JSONResponse({"status": "logged_out"})
+    response.headers["Cache-Control"] = "no-store"
+    _clear_desk_cookie(response)
+    return response
 
 
 @router.get("/login/callback")

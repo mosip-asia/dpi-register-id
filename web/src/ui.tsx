@@ -155,6 +155,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <Link to="/prove">Prove</Link>
           <Link to="/id">My ID</Link>
           <Link to="/desk">Desk</Link>
+          <Link to="/admin">Admin</Link>
         </nav>
       </header>
       {children}

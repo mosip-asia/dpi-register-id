@@ -567,10 +567,18 @@ textarea[aria-invalid="true"] {
   color: var(--color-ink-2);
 }
 
+.staff-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+  margin: 0 0 var(--space-lg);
+}
+
 .role-chip {
   display: inline-flex;
   width: fit-content;
-  margin: 0 0 var(--space-lg);
+  margin: 0;
   padding: 6px 12px;
   border-radius: var(--radius-pill);
   background: var(--color-paper-3);
@@ -579,6 +587,30 @@ textarea[aria-invalid="true"] {
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+.staff-actor {
+  margin: 0;
+  color: var(--color-ink-3);
+  font-size: var(--text-meta);
+}
+
+a.primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0.65rem 1.15rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  font-family: var(--font-body);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+a.primary:hover {
+  background: var(--color-accent-hover);
 }
 
 .uin-row {

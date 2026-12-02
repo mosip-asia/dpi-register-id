@@ -12,6 +12,7 @@ import { Activity } from "./screens/Activity";
 import { CameraAccess } from "./screens/CameraAccess";
 import { Capture } from "./screens/Capture";
 import { Consent } from "./screens/Consent";
+import { Admin } from "./screens/Admin";
 import { Desk } from "./screens/Desk";
 import { addressReady, detailsReady } from "./identityFields";
 import { Address } from "./screens/Address";
@@ -110,6 +111,7 @@ const routeTree = rootRoute.addChildren([
   route("/id", MyId),
   route("/id/activity", Activity),
   route("/desk", Desk),
+  route("/admin", Admin),
 ]);
 
 const router = createRouter({ routeTree });
