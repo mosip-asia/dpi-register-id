@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useFlow } from "../flow";
+import { identityIssued, useFlow } from "../flow";
 import { citizenFields, displayValue, fieldMeta, identityReady } from "../identityFields";
 import { enrollStepCount, Frame } from "../ui";
 
@@ -33,9 +33,15 @@ export function Review() {
             <p key={field}>
               <strong>{fieldMeta[field].label}</strong>
               <span>{displayValue(field, flow[field])}</span>
-              <Link to="/enroll/fix/$field" params={{ field }} className="fact-edit">
-                Edit
-              </Link>
+              {identityIssued(flow) ? (
+                <button type="button" className="fact-edit" disabled>
+                  Edit
+                </button>
+              ) : (
+                <Link to="/enroll/fix/$field" params={{ field }} className="fact-edit">
+                  Edit
+                </Link>
+              )}
             </p>
           ))}
         </div>

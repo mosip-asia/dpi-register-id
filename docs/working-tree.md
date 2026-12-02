@@ -122,3 +122,25 @@ Every message that is actually sent is `multipart/alternative`: plain text plus 
 The create screen has an unchecked box, **Email the ID card to {address}**. When it is ticked, the browser draws the card and sends `emailIdCard: true` plus `idCardImage` as a `data:image/png;base64,` URL. The server keeps the PNG only when it is a real PNG of at most 2,000,000 bytes. A missing, non-PNG, or oversized image does not 422 the enroll. The mail still goes out, with the UIN QR and without the card. When the PNG is accepted it is a second inline image, `Content-ID: <id-card>`, `cid:id-card`. `emailIdCard: false` drops `idCardImage` even if the client sent one. The face photo is never attached.
 
 `emailSent` is false when SMTP is unset or delivery fails. The ready screen then tells the person to keep the number, or to save the card on the page if they had asked for it.
+
+## Issued ID details stay locked
+
+After `POST /api/enroll` succeeds and the response carries a UIN, the citizen session locks the details that were submitted. The ID card is on screen, and those details stay as issued. Who may change them later is not decided yet. The edit controls stay in the portal and do nothing until that role exists.
+
+The lock is `detailsLocked` on the flow in `sessionStorage` (`web/src/flow.tsx`). It turns on when an update leaves `enrolled` set and the UIN non-empty. A page cannot clear the flag through `flow.update`. Reloading a session that already has `enrolled` and a UIN turns the flag on again.
+
+What stays visible and does nothing:
+
+- **Update details** on My ID and My activity (`UpdateDetailsControl` in `web/src/ui.tsx`). The button is disabled, and the page says "These details are locked after your ID is issued."
+- **Edit** on each review row. The control remains, and it is disabled.
+- The progress rail no longer opens Details, Address, or Review.
+
+Direct visits to `/enroll/details`, `/enroll/address`, and `/enroll/fix/$field` go back to `/id`.
+
+`flow.update` drops writes to the demographic fields: full name, date of birth, gender, email, phone, reference ID number, and every address line. Typing a different UIN on the prove screen, or clearing that field, does not open the forms again. The prove face check still uses the UIN on that screen.
+
+Before an ID is issued, details, address, review Edit, the fix screen, and the progress rail work as before. Ready still submits while the lock is off. The successful response is what turns it on. A UIN typed only for a face check, with `enrolled` still false, is not an issued ID, so **Update details** still opens the form.
+
+**Clear this browser** calls `reset()`, drops the session, and a new enrollment in that browser can edit details again. The registry record is unchanged.
+
+This is the citizen session only. Officer corrections on the desk still use `POST /api/citizens/{uin}/demographics`. That route is unchanged.

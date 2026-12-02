@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, useState } from "react";
+import { citizenFields } from "./identityFields";
 
 export type FaceScan = {
   descriptors: number[][];
@@ -29,6 +30,8 @@ export type FlowState = {
   scan: FaceScan | null;
   uin: string | null;
   enrolled: boolean;
+  /** Stays on after an ID is issued. Clearing the prove UIN does not turn it off. */
+  detailsLocked: boolean;
   recordStatus: string | null;
   serviceName: string;
   attemptsLeft: number;
@@ -62,6 +65,7 @@ const empty: FlowState = {
   scan: null,
   uin: null,
   enrolled: false,
+  detailsLocked: false,
   recordStatus: null,
   serviceName: "Sandbox service",
   attemptsLeft: 3,
@@ -78,6 +82,26 @@ type FlowApi = FlowState & {
   reset: () => void;
 };
 
+const lockedDetailFields = new Set<string>(citizenFields);
+
+/** True after submit has returned a UIN and the ID card is on screen. */
+export function identityIssued(state: { detailsLocked: boolean; enrolled: boolean; uin: string | null }) {
+  return state.detailsLocked || (state.enrolled && Boolean((state.uin ?? "").trim()));
+}
+
+function hydrate(parsed: Partial<FlowState>): FlowState {
+  const next = { ...empty, ...parsed, verified: false };
+  if (next.enrolled && (next.uin ?? "").trim()) next.detailsLocked = true;
+  return next;
+}
+
+function allowedPatch(current: FlowState, patch: Partial<FlowState>) {
+  const issued = identityIssued(current);
+  return Object.fromEntries(
+    Object.entries(patch).filter(([key]) => key !== "detailsLocked" && !(issued && lockedDetailFields.has(key))),
+  ) as Partial<FlowState>;
+}
+
 const FlowContext = createContext<FlowApi | null>(null);
 
 export function FlowProvider({ children }: { children: React.ReactNode }) {
@@ -86,7 +110,7 @@ export function FlowProvider({ children }: { children: React.ReactNode }) {
     if (!saved) return empty;
     try {
       const parsed = JSON.parse(saved) as Partial<FlowState>;
-      return { ...empty, ...parsed, verified: false };
+      return hydrate(parsed);
     } catch {
       return empty;
     }
@@ -97,7 +121,8 @@ export function FlowProvider({ children }: { children: React.ReactNode }) {
       ...state,
       update(patch) {
         setState((current) => {
-          const next = { ...current, ...patch };
+          const next = { ...current, ...allowedPatch(current, patch) };
+          if (current.detailsLocked || (next.enrolled && (next.uin ?? "").trim())) next.detailsLocked = true;
           sessionStorage.setItem("register-id-flow", JSON.stringify({ ...next, verified: false }));
           return next;
         });

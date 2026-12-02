@@ -7,7 +7,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { useFlow } from "./flow";
+import { identityIssued, useFlow } from "./flow";
 import { Activity } from "./screens/Activity";
 import { CameraAccess } from "./screens/CameraAccess";
 import { Capture } from "./screens/Capture";
@@ -45,8 +45,9 @@ function route<const T extends string>(path: T, component: () => ReactNode) {
 }
 
 function EnrollDetails() {
-  const { consentAccepted } = useFlow();
-  if (!consentAccepted) return <Navigate to="/enroll/consent" />;
+  const flow = useFlow();
+  if (identityIssued(flow)) return <Navigate to="/id" />;
+  if (!flow.consentAccepted) return <Navigate to="/enroll/consent" />;
   return <Details />;
 }
 
@@ -62,14 +63,16 @@ function afterIdentity(Screen: () => ReactNode) {
 
 function EnrollAddress() {
   const flow = useFlow();
+  if (identityIssued(flow)) return <Navigate to="/id" />;
   if (!flow.consentAccepted) return <Navigate to="/enroll/consent" />;
   if (!detailsReady(flow)) return <Navigate to="/enroll/details" />;
   return <Address />;
 }
 
 function EnrollFix() {
-  const { consentAccepted } = useFlow();
-  if (!consentAccepted) return <Navigate to="/enroll/consent" />;
+  const flow = useFlow();
+  if (identityIssued(flow)) return <Navigate to="/id" />;
+  if (!flow.consentAccepted) return <Navigate to="/enroll/consent" />;
   return <FixDetail />;
 }
 

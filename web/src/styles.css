@@ -692,6 +692,24 @@ a.primary:hover {
   white-space: nowrap;
 }
 
+.facts button.fact-edit {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-ink-3);
+  font-size: var(--text-meta);
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: not-allowed;
+}
+
+.details-lock {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--color-ink-2);
+  font-size: var(--text-meta);
+}
+
 .facts strong {
   color: var(--color-ink-3);
   font-size: var(--text-meta);

@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
-import { useFlow } from "./flow";
+import { identityIssued, useFlow } from "./flow";
 
 const enrollSteps = [
   { name: "Start", to: "/" },
@@ -67,7 +67,10 @@ export function Frame({
               const current = !pastEnd && number === stepIndex;
               const className = current ? "is-current" : done ? "is-done" : undefined;
               const reviewStillOpen = Boolean(flow.photoDataUrl && flow.scan);
-              const canOpen = step.to !== "/enroll/review" || reviewStillOpen;
+              const detailsLocked =
+                identityIssued(flow) &&
+                (step.to === "/enroll/details" || step.to === "/enroll/address" || step.to === "/enroll/review");
+              const canOpen = !detailsLocked && (step.to !== "/enroll/review" || reviewStillOpen);
               return (
                 <li key={step.to}>
                   {done && canOpen ? (
@@ -98,6 +101,25 @@ export function Frame({
       </motion.div>
       {aside ? <aside className="aside">{aside}</aside> : null}
     </div>
+  );
+}
+
+export function UpdateDetailsControl() {
+  const issued = identityIssued(useFlow());
+  if (!issued) {
+    return (
+      <Link to="/enroll/details" className="secondary">
+        Update details
+      </Link>
+    );
+  }
+  return (
+    <>
+      <button type="button" className="secondary" disabled>
+        Update details
+      </button>
+      <p className="details-lock">These details are locked after your ID is issued.</p>
+    </>
   );
 }
 

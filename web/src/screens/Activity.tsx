@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { activityToken, ApiError, myActivity, reportNotMe, type IdentityCheck } from "../api";
 import { useFlow } from "../flow";
-import { CopyValue, Frame } from "../ui";
+import { CopyValue, Frame, UpdateDetailsControl } from "../ui";
 
 function errorMessage(caught: unknown) {
   if (caught instanceof ApiError) return caught.message;
@@ -144,9 +144,7 @@ export function Activity() {
           <Link to="/id" className="secondary">
             ID card
           </Link>
-          <Link to="/enroll/details" className="secondary">
-            Update details
-          </Link>
+          <UpdateDetailsControl />
           <Link to="/prove" className="primary">
             Prove this ID
           </Link>

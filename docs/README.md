@@ -15,7 +15,7 @@ This directory contains technical architecture specifications, deployment proced
 | **[`access.md`](access.md)** | **Roles and routes:** `reader`, `officer`, and `admin`, what a citizen session and activity grant can call, and every HTTP route. |
 | **[`deployment-manual.md`](deployment-manual.md)** | **Deployment manual:** MOSIP, Keycloak, Redis, and optional SMTP for the Sandbox Kit, the Helm value table, and how to check a deploy. |
 | **[`deployment.md`](deployment.md)** | **Release notes and legacy host deploy:** image tagging, the local Traefik overlay, and the old SSH/NetBird staging path. Follow the deployment manual for a Kit install. |
-| **[`working-tree.md`](working-tree.md)** | **Feature commits on `dev`:** Hash embedder, head-sweep verification, the citizen portal, browser face matching, the `face_template` key change, the registration QR, the ID card, and confirmation mail. |
+| **[`working-tree.md`](working-tree.md)** | **Feature commits on `dev`:** Hash embedder, head-sweep verification, the citizen portal, browser face matching, the `face_template` key change, the registration QR, the ID card, confirmation mail, and the lock on issued ID details. |
 | **[`../branding/README.md`](../branding/README.md)** | **Branding kit:** Official AIT color, type, and logo rules. The portal imports `tokens.css`. The specimen page is not a route. |
 | **[`../AGENTS.md`](../AGENTS.md)** | **Operational Invariants:** Coding guidelines, branching model (`dev` -> `stg` -> `main`), sensitive data guard rules, and release automation. |
 

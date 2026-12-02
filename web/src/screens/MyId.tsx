@@ -3,7 +3,7 @@ import { useState } from "react";
 import { activityToken } from "../api";
 import { IdCard } from "../IdCard";
 import { useFlow } from "../flow";
-import { CopyValue, Frame } from "../ui";
+import { CopyValue, Frame, UpdateDetailsControl } from "../ui";
 
 export function MyId() {
   const navigate = useNavigate();
@@ -38,9 +38,7 @@ export function MyId() {
             Start enrollment
           </Link>
         )}
-        <Link to="/enroll/details" className="secondary">
-          Update details
-        </Link>
+        <UpdateDetailsControl />
         {activityToken() ? (
           <Link to="/id/activity" className="secondary">
             My activity
