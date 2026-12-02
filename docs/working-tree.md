@@ -111,7 +111,7 @@ The save control is the filled primary under the picture, the same width as the 
 
 The portal is meant to be opened on a machine several people use in turn. A visit lives in this tab only. `sessionStorage` key `register-id-flow` holds the form, the photo, and the registration number. `register-id-activity` holds the bearer token for My activity. Neither key is `localStorage`. Closing the tab drops both. Leaving the tab open does not.
 
-**Clear this browser for the next person** asks once, then **Yes, clear this browser**. That removes both keys, resets the in-memory visit, tries to empty the clipboard, and replaces the page with the start screen. It does not call staff logout, so a desk session cookie stays. It does not delete the ID on the server. It cannot delete a PNG already saved in Downloads. The panel says both of those.
+**Clear this browser for the next person** asks once, then **Yes, clear this browser**. That removes both keys, resets the in-memory visit, and replaces the page with the start screen. It does not call staff logout, so a desk session cookie stays. It does not delete the ID on the server. It cannot delete a PNG already saved in Downloads. The panel says both of those.
 
 The same panel is the main action on the verified screen and when a face check or an unmatched result has no attempts left. While attempts remain, **Try again** stays the step action and the panel sits under it. On My ID the panel sits under the card, after **Save ID card**, and **Use this ID** stays the step action below it. Other citizen pages show a bar when the tab still holds a visit or an activity token. Desk and admin do not show that bar.
 

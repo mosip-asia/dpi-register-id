@@ -182,7 +182,6 @@ export function FlowProvider({ children }: { children: React.ReactNode }) {
           // Private-mode storage can throw. The in-memory reset still runs.
         }
         clearActivityToken();
-        void navigator.clipboard?.writeText("").catch(() => undefined);
         setState(empty);
         window.dispatchEvent(new Event(SESSION_CLEARED_EVENT));
       },
