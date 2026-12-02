@@ -393,6 +393,10 @@ def test_citizen_activity_token_can_dispute_only_their_check(isolated):
     assert missed["activityToken"] != matched["activityToken"]
 
     headers = _headers(matched["activityToken"])
+    registry = client.get("/api/citizens", headers=headers)
+    assert registry.status_code == 401
+    desk = client.get("/api/desk/session", headers=headers)
+    assert desk.status_code == 401
     activity = client.get("/api/me/activity", headers=headers)
     assert activity.status_code == 200
     payload = activity.json()

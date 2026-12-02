@@ -623,7 +623,7 @@ class IDRepoClient:
         """
         Retrieves a citizen identity via GET /idrepository/v1/identity/idvid/{uin} (MOSIP IDRepo 1.2).
 
-        type=demo returns demographics; type=all adds documents (CBEFF) for a custodian read.
+        type=demo returns demographics; type=all adds documents (CBEFF) when biometrics are requested.
         Ordinary reads omit face_image and cbeff_xml. Name, email, status, and the login flag stay.
         MOSIP answers HTTP 200 with an `errors` list when the UIN is unknown, so errors mean not found.
         """

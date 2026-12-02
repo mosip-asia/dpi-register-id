@@ -30,7 +30,7 @@ This chart does not create clients, roles, or secrets. The Kit creates them in t
 
 **Login client.** This is the browser client, `keycloak.oidcClientId`. The flow is authorization code with PKCE (S256). Valid redirect URIs must include the citizen callback `https://register.<domain>/api/login/callback` and the staff callback `https://register.<domain>/api/desk/login/callback` (or set `KEYCLOAK_DESK_REDIRECT_URI`). Leave `KEYCLOAK_OIDC_CLIENT_SECRET` empty for a public PKCE client. A non-empty secret makes the token exchange send that secret.
 
-Desk officers and admins sign in through that same client. Keycloak shows the hosted username (prefer email) and password form. Realm roles must include `officer` or `admin`. The app stores an HttpOnly desk session cookie after the callback. `REGISTER_ID_OPERATOR_TOKEN` remains for automation; `operatorRole` is `reader` or `custodian`. An empty token denies the bearer path only.
+Desk officers and admins sign in through that same client. Keycloak shows the hosted username (prefer email) and password form. Realm roles must include `officer` or `admin`. The app stores an HttpOnly desk session cookie after the callback. `REGISTER_ID_OPERATOR_TOKEN` remains for automation. `operatorRole` is `reader`, `officer`, or `admin`. `reader` can list and read. `officer` and `admin` match the desk roles in [access.md](access.md). An empty token denies the bearer path only.
 
 ### Redis
 
@@ -84,7 +84,7 @@ Helm has no defaults for application settings. An empty value fails `helm templa
 | `KEYCLOAK_OIDC_REDIRECT_URI` / `keycloak.redirectUri` | Browser callback | Yes | No | `https://register.sandbox.example.net/api/login/callback` | none |
 | `REGISTER_ID_COOKIE_SECURE` / `cookieSecure` | `Secure` flag on the session cookie | Yes | No | `true` | app: off when `ENVIRONMENT` is `dev` |
 | `REGISTER_ID_OPERATOR_TOKEN` | Desk bearer token. Empty denies the desk | Key must exist | Yes | long random string | empty denies the desk |
-| `REGISTER_ID_OPERATOR_ROLE` / `operatorRole` | `reader` or `custodian` | Yes | No | `reader` | unset role is rejected |
+| `REGISTER_ID_OPERATOR_ROLE` / `operatorRole` | `reader`, `officer`, or `admin` | Yes | No | `reader` | unset role is rejected |
 | `REDIS_URL` | Redis URL for drafts, login, limits, and audit | Key must exist | Yes | `redis://:password@redis:6379/0` | `/ready` fails when missing and fallback is off |
 | `APPLICATION_STORE_KEY` | Fernet key for drafts in Redis | Key must exist | Yes | output of the command above | none |
 | `DJANGO_SECRET_KEY` | Django secret | Key must exist | Yes | long random string | app has an insecure built-in only when unset |

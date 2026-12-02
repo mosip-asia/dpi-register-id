@@ -1,8 +1,13 @@
-"""Token checks for operator routes.
+"""Authorization for staff and operator routes.
 
-One shared operator token is configured for this stage. REGISTER_ID_OPERATOR_ROLE
-says whether that token acts as a reader or a custodian. This module does not
-open the identity database and does not build an HTTP response.
+A caller is a Keycloak desk session, a staff-directory bearer token, or the
+shared REGISTER_ID_OPERATOR_TOKEN. The shared token's role is
+REGISTER_ID_OPERATOR_ROLE. Valid roles are reader, officer, and admin.
+``reader`` exists only on that shared token. Keycloak desk login and the
+staff directory accept officer and admin. This module does not open the
+identity database and does not build an HTTP response.
+
+Citizen activity uses a separate grant and is not a role here. See docs/access.md.
 """
 
 import hmac
@@ -11,20 +16,17 @@ from collections.abc import Collection
 from dataclasses import dataclass
 
 READER = "reader"
-CUSTODIAN = "custodian"
 OFFICER = "officer"
 ADMIN = "admin"
 
-# List identities and read demographics (name, email, status, login flag).
-DEMOGRAPHIC_ROLES = frozenset({READER, CUSTODIAN})
-# Also correct name/email, set the login-disabled flag, and delete a face.
-CUSTODIAN_ROLES = frozenset({CUSTODIAN})
-# Search and read a person and their checks.
-VIEW_ROLES = frozenset({READER, CUSTODIAN, OFFICER, ADMIN})
-# Name, email, login on/off. A reader cannot.
-CORRECT_ROLES = frozenset({OFFICER, ADMIN, CUSTODIAN})
-# Remove a face, manage officers, and list every identity check.
-ADMIN_ROLES = frozenset({ADMIN, CUSTODIAN})
+# Search and read a person, their checks, and the audit trail. No face bytes.
+VIEW_ROLES = frozenset({READER, OFFICER, ADMIN})
+# Correct name and email, and turn login on or off. A reader cannot.
+CORRECT_ROLES = frozenset({OFFICER, ADMIN})
+# Lock or unlock a UIN, and list, open, and close reports. A reader cannot.
+OFFICER_ROLES = frozenset({OFFICER, ADMIN})
+# Remove a face, list every identity check, and manage the staff directory.
+ADMIN_ROLES = frozenset({ADMIN})
 
 
 @dataclass(frozen=True)

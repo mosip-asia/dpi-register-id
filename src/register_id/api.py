@@ -21,10 +21,9 @@ from typing import Any
 from fastapi import APIRouter, Body, Header, HTTPException, Query, Request, Response
 from pydantic import ValidationError
 from register_id.access import (
-    ADMIN,
     ADMIN_ROLES,
     CORRECT_ROLES,
-    OFFICER,
+    OFFICER_ROLES,
     VIEW_ROLES,
     authorize,
 )
@@ -105,10 +104,6 @@ from register_id.sweep import assess_sweep, create_sweep_challenge
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["register_id"])
-
-# Officers and admins. A reader token is not enough for lock or report actions.
-_OFFICER_ROLES = frozenset({OFFICER, ADMIN})
-
 
 def _embed_or_422(image: str, uin: str, request: Request | None = None) -> list[float]:
     try:
@@ -846,7 +841,7 @@ def set_citizen_lock(
     authorization: str | None = Header(default=None),
 ):
     """Lock or unlock a UIN. The officer's reason is stored as text, not a catalog code."""
-    actor = _require_operator(authorization, _OFFICER_ROLES, request)
+    actor = _require_operator(authorization, OFFICER_ROLES, request)
     idrepo = get_idrepo_client()
     citizen = idrepo.get_identity(uin, include_biometrics=False)
     if not citizen:
@@ -1058,7 +1053,7 @@ def report_not_me(
 def list_reports(request: Request,
     authorization: str | None = Header(default=None)):
     """Activity reports for officers, oldest first. Rows contain no images."""
-    _require_operator(authorization, _OFFICER_ROLES, request)
+    _require_operator(authorization, OFFICER_ROLES, request)
     return [
         event
         for event in list_events()
@@ -1074,7 +1069,7 @@ def open_report(
     authorization: str | None = Header(default=None),
 ):
     """Record that an officer opened one authenticate check."""
-    actor = _require_operator(authorization, _OFFICER_ROLES, request)
+    actor = _require_operator(authorization, OFFICER_ROLES, request)
     check = _authenticate_check(check_id)
     if check is None:
         raise HTTPException(status_code=404, detail="Check not found.")
@@ -1101,7 +1096,7 @@ def mark_report_checked(
     authorization: str | None = Header(default=None),
 ):
     """Record an officer's review note. The reason is free text."""
-    actor = _require_operator(authorization, _OFFICER_ROLES, request)
+    actor = _require_operator(authorization, OFFICER_ROLES, request)
     check = _authenticate_check(check_id)
     if check is None:
         raise HTTPException(status_code=404, detail="Check not found.")

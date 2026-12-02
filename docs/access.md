@@ -1,0 +1,116 @@
+# Access
+
+Who can call each HTTP route. The role sets live in `src/register_id/access.py`. A route that names one of those sets accepts only those roles.
+
+There is no `custodian` role. A token or session that still presents that name is rejected.
+
+## How a caller is recognized
+
+Staff and operator routes accept any one of these. The first match wins.
+
+| Caller | How they prove it | Role | Actor written to the audit log |
+|---|---|---|---|
+| Desk session | HttpOnly cookie set by `GET /api/desk/login/callback` | Keycloak realm role `officer` or `admin`. If both are present, the session is `admin`. | The Keycloak email, or `preferred_username` when email is absent |
+| Staff bearer | `Authorization: Bearer` matching a token returned once by `POST /api/staff` | The directory role, `officer` or `admin` | The member email |
+| Operator token | `Authorization: Bearer` matching `REGISTER_ID_OPERATOR_TOKEN` | `REGISTER_ID_OPERATOR_ROLE`: `reader`, `officer`, or `admin` | The role name itself |
+
+A missing or unknown bearer, and a desk cookie that does not resolve, is 401. A known caller whose role is outside the route's set is 403. An empty `REGISTER_ID_OPERATOR_TOKEN` denies the bearer path. The role name is lowercased. `reader` cannot be stored in the staff directory and cannot sign in through the desk callback.
+
+A Keycloak realm role named `citizen` does not open the desk. The callback rejects it and does not set the desk cookie.
+
+## Roles
+
+**`reader`** can search and read. This role exists only on the shared operator token.
+
+**`officer`** can do desk work: everything a reader can do, plus correct a record, turn login on or off, lock or unlock a UIN, and work the report queue.
+
+**`admin`** can do everything an officer can do, plus remove a saved face, list every identity check, and manage the staff directory.
+
+The portal follows the same split. `/desk` is open to `officer` and `admin`. Correct and lock controls need `officer` or `admin`. Removing a face, and the whole `/admin` page, need `admin`.
+
+Writes that change a person or the directory require a reason of 3 to 200 characters.
+
+| Set | Roles | What it allows |
+|---|---|---|
+| `VIEW_ROLES` | reader, officer, admin | Search, read one person, read that person's checks, read the audit trail, read the desk session |
+| `CORRECT_ROLES` | officer, admin | Correct name and email, turn login on or off |
+| `OFFICER_ROLES` | officer, admin | Lock or unlock a UIN, list reports, open a report, mark a report checked |
+| `ADMIN_ROLES` | admin | Remove a face, list every identity check, list, add, and remove staff, change a staff role |
+
+## Staff and operator routes
+
+Reads omit face bytes, embeddings, and CBEFF.
+
+| Method and path | Roles | What it does |
+|---|---|---|
+| `GET /api/citizens` | reader, officer, admin | Recent identities. `q` matches UIN, name, or email, and a miss is tried as an exact UIN. |
+| `GET /api/citizens/{uin}` | reader, officer, admin | Name, email, status, login flag, lock flag. |
+| `GET /api/citizens/{uin}/checks` | reader, officer, admin | Authenticate events for that UIN. |
+| `GET /api/audit` | reader, officer, admin | Audit rows. Optional filters: `uin`, `appCode`, `sessionId`, `date` (`YYYY-MM-DD`), `limit`. |
+| `GET /api/desk/session` | reader, officer, admin | `{ role, actor }` for the desk cookie or bearer. |
+| `POST /api/citizens/{uin}/demographics` | officer, admin | Set name and email. Body includes `reason`. |
+| `POST /api/citizens/{uin}/login-disabled` | officer, admin | Turn Keycloak login and the registry flag on or off. Body includes `reason`. |
+| `POST /api/citizens/{uin}/lock` | officer, admin | Lock or unlock the UIN. Body includes `reason`. |
+| `GET /api/reports` | officer, admin | "Not me" reports, oldest first. |
+| `POST /api/reports/{check_id}/open` | officer, admin | Record that this check was opened. |
+| `POST /api/reports/{check_id}/checked` | officer, admin | Record a review note. Body includes `reason`. |
+| `POST /api/citizens/{uin}/delete-face` | admin | Remove the saved face. Body includes `reason`. |
+| `GET /api/checks` | admin | Authenticate events for every citizen. `limit` is 1 to 500, default 100. |
+| `GET /api/staff` | admin | Directory members. Tokens and hashes are not returned. |
+| `POST /api/staff` | admin | Add an `officer` or `admin`. The bearer token is in this response only. Body includes `reason`. |
+| `DELETE /api/staff/{member_id}` | admin | Remove a member. Body includes `reason`. |
+| `POST /api/staff/{member_id}/role` | admin | Set the directory role to `officer` or `admin`. Body includes `reason`. |
+
+## Citizen
+
+A citizen is not a staff role. Two separate proofs exist, and neither one can call a staff route.
+
+### Keycloak login
+
+`GET /api/login/start` sends the browser to Keycloak. `GET /api/login/callback` stores a session id in an HttpOnly cookie. The JSON body is `authenticated`, `subject`, and `uin` when the token carried a UIN. It does not return a Keycloak access token.
+
+| Method and path | Who | What it does |
+|---|---|---|
+| `GET /api/login/session` | The citizen cookie | `{ subject, uin? }`. 401 when the cookie is missing or expired. |
+| `POST /api/login/logout` | Anyone | Deletes that session and clears the cookie. |
+
+That cookie does not authorize `/api/citizens`, `/api/me/activity`, the desk, or any other route.
+
+### Activity grant
+
+Enrolment and a completed face check return `activityToken`. The grant lasts 12 hours, is bound to one UIN, and only its hash is stored. It is issued when `POST /api/enroll` succeeds, and when `POST /api/authenticate` finds the UIN, the UIN is not locked, and the check is evaluated. A failed face check still returns a token. An unknown UIN and a locked UIN do not.
+
+Send it as `Authorization: Bearer`. It is not the operator token and not the login cookie.
+
+| Method and path | Who | What it does |
+|---|---|---|
+| `GET /api/me/activity` | The grant for that UIN | That person's visible events: authenticate rows, a successful enrol, and their own "not me" reports. Network addresses stay off this view. |
+| `POST /api/me/activity/{check_id}/not-me` | The grant for that UIN | Report one authenticate check. The check must belong to the same UIN. Any other check is 404. Optional `detail` is trimmed to 200 characters. |
+
+The same bearer is 401 on `GET /api/citizens` and `GET /api/desk/session`.
+
+## Open routes
+
+These do not check a role. Enrolment and password setup still require a single-use ticket.
+
+| Method and path | Extra proof | What it does |
+|---|---|---|
+| `GET /health` | None | Process is serving. |
+| `GET /ready` | None | Redis and configuration. Does not call IDRepo. |
+| `POST /api/enroll/ticket` | None | Issues the enrolment ticket. |
+| `POST /api/liveness/challenge` | None | Single-use liveness challenge. |
+| `POST /api/sweep/challenge` | None | Single-use head-sweep challenge. |
+| `POST /api/face/challenge` | None | Single-use face challenge. |
+| `POST /api/checkLiveness` | None | Evaluates a liveness submission. |
+| `POST /api/attempts` | None | Records a camera or enrol failure that happened before a UIN existed. |
+| `POST /api/applications` | None | Saves a draft application. It does not enrol or write IDRepo. |
+| `POST /api/enroll` | Header `X-Enroll-Ticket` | Allocates the UIN and stores the identity. A used ticket is 409. The hourly cap is per ticket. The response includes `activityToken` and `credentialTicket`. |
+| `POST /api/credentials` | Body `credentialTicket` from that enrolment, for that UIN | Sets the Keycloak password. The password is not stored in IDRepo. |
+| `POST /api/authenticate` | The caller supplies the UIN and a face sample | 1:1 check. A locked UIN is 423. A known, unlocked UIN returns `activityToken` with the result. |
+| `GET /api/login/start` | None | Redirect to citizen Keycloak login. |
+| `GET /api/login/callback` | Keycloak `code` and `state` | Sets the citizen session cookie. |
+| `GET /api/desk/login/start` | `return_to` is `/desk` or `/admin` | Redirect to staff Keycloak login. |
+| `GET /api/desk/login/callback` | Keycloak `code` and `state`, and realm role `officer` or `admin` | Sets the desk cookie and redirects to `/desk` or `/admin`. |
+| `POST /api/desk/logout` | None | Deletes the desk session and clears the desk cookie. |
+
+`GET /`, `GET /lab`, `GET /example/{id}`, and the portal paths serve HTML. They do not read or change an identity.

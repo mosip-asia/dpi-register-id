@@ -75,9 +75,8 @@ export function useStaffSession(returnTo: "/desk" | "/admin") {
   const flight = useRef<string | null>(null);
 
   const normalizedRole = (session?.role ?? "").trim().toLowerCase();
-  const canCorrect =
-    normalizedRole === "officer" || normalizedRole === "admin" || normalizedRole === "custodian";
-  const canManage = normalizedRole === "admin" || normalizedRole === "custodian";
+  const canCorrect = normalizedRole === "officer" || normalizedRole === "admin";
+  const canManage = normalizedRole === "admin";
 
   function reject(caught: unknown) {
     if (caught instanceof ApiError && caught.status === 401) {

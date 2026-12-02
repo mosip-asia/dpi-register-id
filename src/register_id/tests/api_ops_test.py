@@ -1,4 +1,4 @@
-"""Operator reads, custodian corrections, and credential failure."""
+"""Operator reads, admin corrections, and credential failure."""
 
 import base64
 
@@ -55,17 +55,17 @@ def test_anonymous_registry_read_is_rejected(monkeypatch):
     assert "cbeff" not in body
 
 
-def test_custodian_updates_disable_and_delete(monkeypatch):
-    monkeypatch.setenv("REGISTER_ID_OPERATOR_TOKEN", "custodian-token")
-    monkeypatch.setenv("REGISTER_ID_OPERATOR_ROLE", "custodian")
+def test_admin_operator_token_updates_disables_and_deletes(monkeypatch):
+    monkeypatch.setenv("REGISTER_ID_OPERATOR_TOKEN", "admin-token")
+    monkeypatch.setenv("REGISTER_ID_OPERATOR_ROLE", "admin")
     monkeypatch.setattr(
         "register_id.keycloak.KeycloakBridgeClient.set_login_enabled",
         lambda self, uin, email, enabled: ProvisionResult(True, False, "enabled updated"),
     )
     uin = _enroll()
-    headers = {"Authorization": "Bearer custodian-token"}
+    headers = {"Authorization": "Bearer admin-token"}
 
-    reader_block = client.post(
+    corrected = client.post(
         f"/api/citizens/{uin}/demographics",
         headers=headers,
         json={
@@ -74,7 +74,7 @@ def test_custodian_updates_disable_and_delete(monkeypatch):
             "reason": "Correct a misspelled legal name",
         },
     )
-    assert reader_block.status_code == 200
+    assert corrected.status_code == 200
 
     disabled = client.post(
         f"/api/citizens/{uin}/login-disabled",
@@ -109,7 +109,7 @@ def test_reader_cannot_delete_a_face(monkeypatch):
 
 def test_empty_operator_token_denies_citizens_and_audit(monkeypatch):
     monkeypatch.setenv("REGISTER_ID_OPERATOR_TOKEN", "")
-    monkeypatch.setenv("REGISTER_ID_OPERATOR_ROLE", "custodian")
+    monkeypatch.setenv("REGISTER_ID_OPERATOR_ROLE", "admin")
     uin = _enroll()
     headers = {"Authorization": "Bearer anything"}
     for path in ("/api/citizens", f"/api/citizens/{uin}", "/api/audit"):

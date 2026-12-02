@@ -80,12 +80,14 @@ With a token it shows the UIN, a status (Active, or Visit the office when an off
 
 Same visual system, full width. Staff sign in through Keycloak hosted login (username preferably email, plus password). The browser hits `/api/desk/login/start`, Keycloak returns to `/api/desk/login/callback`, and an HttpOnly desk session cookie carries the realm role `officer` or `admin`. Sign-out clears that cookie. Bearer operator and legacy staff tokens still work for automation.
 
-**Officer desk (`/desk`)** is citizen work: search, open a person, activity log, and reports. Officers and custodians must give a reason of at least three characters before a write:
+**Officer desk (`/desk`)** is citizen work: search, open a person, activity log, and reports. Officers and admins must give a reason of at least three characters before a write:
 
 - Correct name and email.
 - Turn login on or off.
 - Lock or unlock the ID.
-- Remove a saved face (admin/custodian only on this page).
+- Remove a saved face (admin only on this page).
+
+Route-by-route access for `reader`, `officer`, `admin`, and a citizen is in [`docs/access.md`](docs/access.md).
 
 **Admin console (`/admin`)** is staff and global checks. Admins add or remove staff and change directory roles. New staff are expected to sign in with Keycloak using that email and the matching realm role. A fallback desk token may still be shown once for automation.
 
