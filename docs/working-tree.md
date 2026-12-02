@@ -103,7 +103,9 @@ Create always calls `GET /api/idgenerator/uin`. A number typed on the prove scre
 
 ### ID card
 
-After enroll succeeds, Ready and My ID draw a 1600×800 PNG. The left side is the name, the date of birth (`10 December 1815` from `YYYY-MM-DD`), and the registration number. The right side is a QR code whose payload is that number and nothing else. **Save ID card** downloads that PNG. The picture is drawn in the browser (`web/src/drawIdCard.ts`). It is not stored in IDRepo.
+After enroll succeeds, Ready draws a 1600×800 PNG. My ID draws that same PNG only when this session holds an issued number and `POST /api/prove/lookup` finds it in the registry. The left side is the name, the date of birth (`10 December 1815` from `YYYY-MM-DD`), and the registration number. The right side is a QR code whose payload is that number and nothing else. **Save ID card** downloads that PNG. The picture is drawn in the browser (`web/src/drawIdCard.ts`). It is not stored in IDRepo.
+
+A number typed only on Prove is not issued, so My ID does not look it up and does not draw it. With no issued number the page says "No ID yet". There is no card, no QR code, and no **Save ID card**. An issued number is looked up before anything is drawn. While that runs the page says "Checking this ID…". When the registry has the number, the card is drawn. When it does not, the page says "No ID with that number." When the lookup fails, the page says "The ID could not be checked. Try again." and offers **Try again**. None of those three states draw the card.
 
 The save control is the filled primary under the picture, the same width as the card, with a download icon. The caption stays centered above it. The button stays disabled until the picture has been drawn. The download itself is unchanged: `register-id-<uin>.png`.
 
@@ -113,13 +115,15 @@ The portal is meant to be opened on a machine several people use in turn. A visi
 
 **Clear this browser for the next person** asks once, then **Yes, clear this browser**. That removes both keys, resets the in-memory visit, and replaces the page with the start screen. It does not call staff logout, so a desk session cookie stays. It does not delete the ID on the server. It cannot delete a PNG already saved in Downloads. The panel says both of those.
 
-The same panel is the main action on the verified screen and when a face check or an unmatched result has no attempts left. While attempts remain, **Try again** stays the step action and the panel sits under it. On My ID the panel sits under the card, after **Save ID card**, and **Use this ID** stays the step action below it. Other citizen pages show a bar when the tab still holds a visit or an activity token. Desk and admin do not show that bar.
+The same panel is the main action on the verified screen and when a face check or an unmatched result has no attempts left. While attempts remain, **Try again** stays the step action and the panel sits under it. On My ID the panel sits under the card when one is shown, after **Save ID card**, and **Use this ID** stays the step action below it. With no card the panel sits under the empty state. Other citizen pages show a bar when the tab still holds a visit or an activity token. Desk and admin do not show that bar.
 
 Going back after a clear does not restore the visit. The flow listens for a restored page (`pageshow` with `persisted`) and, when both keys are gone, drops the in-memory state. My activity does the same, and it ignores an activity response that arrives after the token is gone. A back navigation before a clear keeps the visit, including a verified result that was never written to storage.
 
 ### Verification upload
 
-On **Which ID is yours?**, **Upload QR code** reads an image with `jsqr`. A registration number is 8–16 digits, with optional hyphen groups. A match fills the ID field. The person can still type the number. The face check is unchanged: the QR only chooses which record is compared.
+On **Which ID is yours?**, **Continue** asks `POST /api/prove/lookup` before it leaves the page. An unknown number stays there with "No ID with that number." A lookup that fails stays there with "The ID could not be checked. Try again." Neither opens the camera, and no face check is recorded. A number the registry has continues to the face check. That page asks the same lookup before it requests a challenge, so opening the face-check address with an unknown number still does not start the camera. After a scan, a registry miss is still "No ID with that number."
+
+**Upload QR code** reads an image with `jsqr`. A registration number is 8–16 digits, with optional hyphen groups. A match fills the ID field. The person can still type the number. The QR only chooses which record is compared. The same lookup runs when they continue.
 
 The packages are `qrcode` 1.5.4 and `jsqr` 1.4.0, in `web/package.json`.
 

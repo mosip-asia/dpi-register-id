@@ -14,6 +14,7 @@ That path stores the CBEFF document. The hash-only path does not.
 import ipaddress
 import logging
 import math
+import re
 import secrets
 import uuid
 from typing import Any
@@ -94,6 +95,8 @@ from register_id.models import (
     LivenessResponse,
     LoginDisabledUpdate,
     NotMeReport,
+    ProveLookup,
+    ProveLookupResult,
     ReasonBody,
     StaffCreate,
     StaffRoleUpdate,
@@ -1637,6 +1640,36 @@ def _authenticate_with_descriptor(
         req.uin,
         check_id,
     )
+
+
+_REGISTRATION_NUMBER = re.compile(r"^[\d-]{4,32}$")
+
+
+def _registration_number(raw: str) -> str:
+    """Digits, with optional hyphen groups. Spaces are not part of the number."""
+    compact = re.sub(r"\s+", "", raw)
+    digits = compact.replace("-", "")
+    if (
+        _REGISTRATION_NUMBER.fullmatch(compact) is None
+        or not digits.isdigit()
+        or not 4 <= len(digits) <= 16
+    ):
+        raise HTTPException(status_code=422, detail="Enter the registration number from the ID.")
+    return compact
+
+
+@router.post("/prove/lookup", response_model=ProveLookupResult)
+def lookup_registration(req: ProveLookup):
+    """Whether this registration number is in the registry.
+
+    Called from Which ID is yours? so an unknown number stops before the camera.
+    The response is existence and, when missing, the citizen sentence. It does
+    not compare a face and does not record a face check.
+    """
+    uin = _registration_number(req.uin)
+    if get_idrepo_client().get_identity(uin) is None:
+        return ProveLookupResult(found=False, message=citizen_message("ID-1"))
+    return ProveLookupResult(found=True)
 
 
 @router.post("/authenticate", response_model=AuthResponse)

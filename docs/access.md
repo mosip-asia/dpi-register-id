@@ -106,6 +106,7 @@ These do not check a role. Enrolment and password setup still require a single-u
 | `POST /api/applications` | None | Saves a draft application. It does not enrol or write IDRepo. |
 | `POST /api/enroll` | Header `X-Enroll-Ticket` | Allocates the UIN and stores the identity. A used ticket is 409. The hourly cap is per ticket. The response includes `activityToken` and `credentialTicket`. |
 | `POST /api/credentials` | Body `credentialTicket` from that enrolment, for that UIN | Sets the Keycloak password. The password is not stored in IDRepo. |
+| `POST /api/prove/lookup` | Body `uin` | Whether that registration number is in the registry. An unknown number returns `found: false` and the citizen not-found sentence. No name, email, or face, and no face check is recorded. |
 | `POST /api/authenticate` | The caller supplies the UIN and a face sample | 1:1 check. A locked UIN is 423. A known, unlocked UIN returns `activityToken` with the result. |
 | `GET /api/login/start` | None | Redirect to citizen Keycloak login. |
 | `GET /api/login/callback` | Keycloak `code` and `state` | Sets the citizen session cookie. |

@@ -535,6 +535,23 @@ def test_authenticate_descriptor_request_shapes(idrepo):
     assert unknown.status_code == 404
 
 
+def test_prove_lookup_rejects_an_unknown_uin_before_a_face_check(idrepo):
+    """TC-31: an unknown registration number is not found, and no face check starts."""
+    unknown = client.post("/api/prove/lookup", json={"uin": "1234567890"})
+    assert unknown.status_code == 200
+    assert unknown.json() == {"found": False, "message": "No ID with that number."}
+
+    uin = _uin()
+    _seed_gallery(idrepo, uin, [_descriptor(31)])
+    known = client.post("/api/prove/lookup", json={"uin": f"  {uin}  "})
+    assert known.status_code == 200
+    assert known.json() == {"found": True, "message": None}
+
+    junk = client.post("/api/prove/lookup", json={"uin": "not-a-number"})
+    assert junk.status_code == 422
+    assert junk.json()["detail"] == "Enter the registration number from the ID."
+
+
 def test_image_path_still_never_matches_a_descriptor_identity(idrepo):
     uin = _uin()
     base = _descriptor(95)

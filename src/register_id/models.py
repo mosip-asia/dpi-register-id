@@ -251,6 +251,21 @@ class CredentialResponse(BaseModel):
     keycloakProvisioned: bool
 
 
+class ProveLookup(BaseModel):
+    """Registration number typed on Which ID is yours?"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    uin: str = Field(..., min_length=1, max_length=40)
+
+
+class ProveLookupResult(BaseModel):
+    """Existence only. No name, email, or face."""
+
+    found: bool
+    message: str | None = None
+
+
 class AuthResponse(BaseModel):
     status: str
     verified: bool

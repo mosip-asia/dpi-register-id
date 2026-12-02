@@ -1,5 +1,6 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { ApiError, lookupRegistration } from "../api";
 import { useFlow } from "../flow";
 import { uinFromQrFile } from "../qr";
 import { Frame } from "../ui";
@@ -8,13 +9,21 @@ export function YourId() {
   const navigate = useNavigate();
   const { uin, update } = useFlow();
   const [reading, setReading] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
   const empty = (uin ?? "").trim() === "";
+
+  function setNumber(value: string) {
+    update({ uin: value });
+    setLookupError(null);
+  }
 
   async function onQrFile(file: File | undefined) {
     if (!file) return;
     setReading(true);
     setQrError(null);
+    setLookupError(null);
     try {
       const found = await uinFromQrFile(file);
       if (!found) {
@@ -29,6 +38,28 @@ export function YourId() {
     }
   }
 
+  async function onContinue() {
+    const number = (uin ?? "").replace(/\s+/g, "");
+    if (!number || checking) return;
+    setChecking(true);
+    setLookupError(null);
+    try {
+      const result = await lookupRegistration(number);
+      if (!result.found) {
+        setLookupError(result.message || "No ID with that number.");
+        return;
+      }
+      if (number !== uin) update({ uin: number });
+      navigate({ to: "/prove/check" });
+    } catch (caught) {
+      setLookupError(
+        caught instanceof ApiError ? caught.message : "The ID could not be checked. Try again.",
+      );
+    } finally {
+      setChecking(false);
+    }
+  }
+
   return (
     <Frame stepIndex={2} stepCount={4} kicker="Your ID" title="Which ID is yours?">
       <div className="stack">
@@ -37,7 +68,7 @@ export function YourId() {
           <input
             value={uin ?? ""}
             autoComplete="off"
-            onChange={(event) => update({ uin: event.target.value })}
+            onChange={(event) => setNumber(event.target.value)}
           />
         </label>
         <div className="qr-upload">
@@ -61,16 +92,22 @@ export function YourId() {
             {qrError}
           </p>
         ) : null}
+        {lookupError ? (
+          <p className="note" role="alert">
+            {lookupError}
+          </p>
+        ) : null}
         <p>The number and the QR code are on the ready screen after enrollment.</p>
       </div>
       <div className="actions">
         <button
           type="button"
           className="primary"
-          disabled={empty}
-          onClick={() => navigate({ to: "/prove/check" })}
+          disabled={empty || checking}
+          aria-busy={checking}
+          onClick={() => void onContinue()}
         >
-          Continue
+          {checking ? "Checking the ID…" : "Continue"}
         </button>
         <Link to="/prove" className="quiet">
           Back

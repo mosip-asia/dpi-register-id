@@ -242,6 +242,16 @@ export async function enrollCitizen(input: {
   );
 }
 
+export type RegistrationLookup = {
+  found: boolean;
+  message: string | null;
+};
+
+/** Whether this registration number is in the registry. Does not start a face check. */
+export function lookupRegistration(uin: string) {
+  return postJson<RegistrationLookup>("/api/prove/lookup", { uin });
+}
+
 export function verifyFace(input: { uin: string; probeDescriptor: number[]; liveness: LivenessReport }) {
   return postJson<VerifyResult>("/api/authenticate", input);
 }

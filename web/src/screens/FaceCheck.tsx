@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ApiError, getFaceChallenge, meanDescriptor, saveActivityToken, verifyFace, type FaceChallenge } from "../api";
+import { ApiError, getFaceChallenge, lookupRegistration, meanDescriptor, saveActivityToken, verifyFace, type FaceChallenge } from "../api";
 import type { ScanResult } from "../face/useFaceScan";
 import { useFlow } from "../flow";
 import { ClearBrowser, Frame } from "../ui";
@@ -24,8 +24,15 @@ export function FaceCheck() {
     setChallenge(null);
     setError(null);
     setMissingId(false);
-    getFaceChallenge("check")
-      .then((next) => {
+    lookupRegistration((uin ?? "").trim())
+      .then(async (result) => {
+        if (!active) return;
+        if (!result.found) {
+          setMissingId(true);
+          setError(result.message || "No ID with that number.");
+          return;
+        }
+        const next = await getFaceChallenge("check");
         if (active) setChallenge(next);
       })
       .catch((caught: unknown) => {
@@ -34,7 +41,7 @@ export function FaceCheck() {
     return () => {
       active = false;
     };
-  }, [attemptsLeft, round]);
+  }, [attemptsLeft, round, uin]);
 
   async function onDone(result: ScanResult) {
     setVerifying(true);
