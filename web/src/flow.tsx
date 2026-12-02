@@ -1,4 +1,5 @@
-import { createContext, useContext, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { ACTIVITY_TOKEN_KEY, clearActivityToken, SESSION_CLEARED_EVENT } from "./api";
 import { citizenFields } from "./identityFields";
 
 export type FaceScan = {
@@ -104,6 +105,35 @@ function allowedPatch(current: FlowState, patch: Partial<FlowState>) {
 
 const FlowContext = createContext<FlowApi | null>(null);
 
+/** True when this tab still holds a citizen visit the next person should not see. */
+export function flowHoldsCitizenData(state: FlowState) {
+  return Boolean(
+    (state.uin ?? "").trim() ||
+      state.fullName.trim() ||
+      state.gender.trim() ||
+      state.dateOfBirth.trim() ||
+      state.email.trim() ||
+      state.phone.trim() ||
+      state.referenceIdentityNumber.trim() ||
+      state.addressLine1.trim() ||
+      state.addressLine2.trim() ||
+      state.addressLine3.trim() ||
+      state.city.trim() ||
+      state.zone.trim() ||
+      state.province.trim() ||
+      state.region.trim() ||
+      state.postalCode.trim() ||
+      state.photoDataUrl ||
+      state.scan ||
+      state.applicationCode ||
+      state.enrolled ||
+      state.detailsLocked ||
+      state.consentAccepted ||
+      state.recordStatus ||
+      (state.lastMessage ?? "").trim(),
+  );
+}
+
 export function FlowProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<FlowState>(() => {
     const saved = sessionStorage.getItem("register-id-flow");
@@ -115,6 +145,24 @@ export function FlowProvider({ children }: { children: React.ReactNode }) {
       return empty;
     }
   });
+
+  useEffect(() => {
+    function onPageShow(event: PageTransitionEvent) {
+      if (!event.persisted) return;
+      let flowGone = true;
+      let activityGone = true;
+      try {
+        flowGone = sessionStorage.getItem("register-id-flow") == null;
+        activityGone = sessionStorage.getItem(ACTIVITY_TOKEN_KEY) == null;
+      } catch {
+        flowGone = true;
+        activityGone = true;
+      }
+      if (flowGone && activityGone) setState(empty);
+    }
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
 
   const api = useMemo<FlowApi>(
     () => ({
@@ -128,8 +176,15 @@ export function FlowProvider({ children }: { children: React.ReactNode }) {
         });
       },
       reset() {
-        sessionStorage.removeItem("register-id-flow");
+        try {
+          sessionStorage.removeItem("register-id-flow");
+        } catch {
+          // Private-mode storage can throw. The in-memory reset still runs.
+        }
+        clearActivityToken();
+        void navigator.clipboard?.writeText("").catch(() => undefined);
         setState(empty);
+        window.dispatchEvent(new Event(SESSION_CLEARED_EVENT));
       },
     }),
     [state],

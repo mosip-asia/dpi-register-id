@@ -3,7 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { ApiError, getFaceChallenge, meanDescriptor, saveActivityToken, verifyFace, type FaceChallenge } from "../api";
 import type { ScanResult } from "../face/useFaceScan";
 import { useFlow } from "../flow";
-import { Frame } from "../ui";
+import { ClearBrowser, Frame } from "../ui";
 
 const FaceScanner = lazy(() =>
   import("../face/FaceScanner").then((mod) => ({ default: mod.FaceScanner })),
@@ -96,6 +96,7 @@ export function FaceCheck() {
           <p className="callout" role="status">
             No attempts left. An officer can review the application.
           </p>
+          <ClearBrowser />
           <div className="actions">
             <Link to="/enroll/help" className="secondary">
               Get help

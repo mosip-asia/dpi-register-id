@@ -97,13 +97,25 @@ This is the work after `b9685f0`. It does not change `citizen_identity` or `face
 
 Enrollment is eight steps on the rail: Start, Consent, Details, Face check, Camera, Photo, Review, ID. Prove is four: Service, Your ID, Face check, Result. Help, paused, and fix stay off the rail. Review is a link only while a photo and a scan are still in the page. After create clears them, Review is plain text. The register-id lockup links home. `design.md` is the visual lock for this shell: AIT colors from `branding/tokens.css`, Metropolis and Lato, 4px radius, 160ms ease-out, and one primary action per screen. Lime stays the top rule on the success panel. Motion tokens `--rid-ease-out` and `--rid-dur` are in `branding/tokens.css`.
 
-Errors use `role="alert"`. Waiting states use `role="status"`. The face scanner does the same. Copy of the registration number is a button that reads Copied or Copy failed. Clearing My ID asks for a second click. Details and the fix screen refuse an email that has no name, `@`, and domain. Review will not continue without a scan, name, gender, date of birth, and email. The camera step says Continue. Verified no longer prints the distance. Unmatched says how many attempts remain.
+Errors use `role="alert"`. Waiting states use `role="status"`. The face scanner does the same. Copy of the registration number is a button that reads Copied or Copy failed. Clearing this browser is the shared-machine section below. Details and the fix screen refuse an email that has no name, `@`, and domain. Review will not continue without a scan, name, gender, date of birth, and email. The camera step says Continue. Verified no longer prints the distance. Unmatched says how many attempts remain.
 
 Create always calls `GET /api/idgenerator/uin`. A number typed on the prove screen is not reused. That number can be shorter than four characters, and `EnrollRequest.uin` rejects it with `String should have at least 4 characters`. The page names the field when a 422 returns a list of errors.
 
 ### ID card
 
 After enroll succeeds, Ready and My ID draw a 1600×800 PNG. The left side is the name, the date of birth (`10 December 1815` from `YYYY-MM-DD`), and the registration number. The right side is a QR code whose payload is that number and nothing else. **Save ID card** downloads that PNG. The picture is drawn in the browser (`web/src/drawIdCard.ts`). It is not stored in IDRepo.
+
+The save control is the filled primary under the picture, the same width as the card, with a download icon. The caption stays centered above it. The button stays disabled until the picture has been drawn. The download itself is unchanged: `register-id-<uin>.png`.
+
+### Shared machine
+
+The portal is meant to be opened on a machine several people use in turn. A visit lives in this tab only. `sessionStorage` key `register-id-flow` holds the form, the photo, and the registration number. `register-id-activity` holds the bearer token for My activity. Neither key is `localStorage`. Closing the tab drops both. Leaving the tab open does not.
+
+**Clear this browser for the next person** asks once, then **Yes, clear this browser**. That removes both keys, resets the in-memory visit, tries to empty the clipboard, and replaces the page with the start screen. It does not call staff logout, so a desk session cookie stays. It does not delete the ID on the server. It cannot delete a PNG already saved in Downloads. The panel says both of those.
+
+The same panel is the main action on the verified screen and when a face check or an unmatched result has no attempts left. While attempts remain, **Try again** stays the step action and the panel sits under it. On My ID the panel sits under the card, after **Save ID card**, and **Use this ID** stays the step action below it. Other citizen pages show a bar when the tab still holds a visit or an activity token. Desk and admin do not show that bar.
+
+Going back after a clear does not restore the visit. The flow listens for a restored page (`pageshow` with `persisted`) and, when both keys are gone, drops the in-memory state. My activity does the same, and it ignores an activity response that arrives after the token is gone. A back navigation before a clear keeps the visit, including a verified result that was never written to storage.
 
 ### Verification upload
 

@@ -1,6 +1,6 @@
 import { Link, Navigate } from "@tanstack/react-router";
 import { useFlow } from "../flow";
-import { Frame } from "../ui";
+import { ClearBrowser, Frame } from "../ui";
 
 export function Verified() {
   const { fullName, verified, uin } = useFlow();
@@ -15,13 +15,19 @@ export function Verified() {
       stepCount={4}
       kicker="Verified"
       title={title}
-      aside={<p>The head turn was checked in this browser. This page does not issue a login token.</p>}
+      aside={
+        <p>
+          The head turn was checked in this browser. This page does not issue a login token. Clear this browser before
+          the next person steps up.
+        </p>
+      }
     >
       <div className="success">
         <p>The server matched this face to ID {uin}.</p>
       </div>
+      <ClearBrowser />
       <div className="actions">
-        <Link to="/id" className="primary">
+        <Link to="/id" className="secondary">
           My ID
         </Link>
         <Link to="/id/activity" className="secondary">

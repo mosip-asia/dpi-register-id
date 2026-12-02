@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
-import { activityToken, ApiError, myActivity, reportNotMe, type IdentityCheck } from "../api";
+import { activityToken, ApiError, myActivity, reportNotMe, SESSION_CLEARED_EVENT, type IdentityCheck } from "../api";
 import { useFlow } from "../flow";
 import { CopyValue, Frame, UpdateDetailsControl } from "../ui";
 
@@ -65,11 +65,36 @@ export function Activity() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    function dropIfCleared() {
+      if (activityToken()) return;
+      setChecks([]);
+      setUin(null);
+      setTriesUsed(null);
+      setAskWasThisYou(false);
+      setReported(new Set());
+      setOpenId(null);
+      setDetail("");
+      setError(null);
+      setPendingId(null);
+      setLoading(false);
+    }
+    function onPageShow(event: PageTransitionEvent) {
+      if (event.persisted) dropIfCleared();
+    }
+    window.addEventListener(SESSION_CLEARED_EVENT, dropIfCleared);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener(SESSION_CLEARED_EVENT, dropIfCleared);
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!token) return;
     let active = true;
     myActivity(token)
       .then((report) => {
-        if (!active) return;
+        if (!active || !activityToken()) return;
         setChecks(report.checks);
         setUin(report.uin ?? flow.uin);
         setTriesUsed(report.triesUsed ?? null);

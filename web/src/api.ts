@@ -127,9 +127,19 @@ export function deskLogout() {
   return requestJson<{ status?: string }>("POST", "/api/desk/logout");
 }
 
+export const SESSION_CLEARED_EVENT = "register-id-session-cleared";
+
 export function saveActivityToken(token: string | null | undefined) {
   if (typeof token !== "string" || token.trim() === "") return;
   sessionStorage.setItem(ACTIVITY_TOKEN_KEY, token);
+}
+
+export function clearActivityToken() {
+  try {
+    sessionStorage.removeItem(ACTIVITY_TOKEN_KEY);
+  } catch {
+    // Private-mode storage can throw. The in-memory flow reset still runs.
+  }
 }
 
 export function activityToken(): string | null {

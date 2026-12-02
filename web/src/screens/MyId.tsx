@@ -1,14 +1,11 @@
-import { Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { activityToken } from "../api";
 import { IdCard } from "../IdCard";
 import { useFlow } from "../flow";
-import { CopyValue, Frame, UpdateDetailsControl } from "../ui";
+import { ClearBrowser, CopyValue, Frame, UpdateDetailsControl } from "../ui";
 
 export function MyId() {
-  const navigate = useNavigate();
-  const { fullName, dateOfBirth, uin, recordStatus, reset } = useFlow();
-  const [confirmClear, setConfirmClear] = useState(false);
+  const { fullName, dateOfBirth, uin, recordStatus } = useFlow();
 
   return (
     <Frame title="My ID">
@@ -25,6 +22,7 @@ export function MyId() {
           <p>No ID yet</p>
         </div>
       )}
+      <ClearBrowser />
       {recordStatus ? <p>Record status: {recordStatus}</p> : null}
       <p>A face check is a match only when the server says so.</p>
       <p>This page does not hold a login token.</p>
@@ -44,20 +42,6 @@ export function MyId() {
             My activity
           </Link>
         ) : null}
-        <button
-          type="button"
-          className="quiet"
-          onClick={() => {
-            if (!confirmClear) {
-              setConfirmClear(true);
-              return;
-            }
-            reset();
-            navigate({ to: "/" });
-          }}
-        >
-          {confirmClear ? "Confirm clear" : "Clear this browser"}
-        </button>
       </div>
     </Frame>
   );

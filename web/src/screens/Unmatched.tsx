@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useFlow } from "../flow";
-import { Frame } from "../ui";
+import { ClearBrowser, Frame } from "../ui";
 
 export function Unmatched() {
   const { lastMessage, attemptsLeft } = useFlow();
@@ -20,6 +20,7 @@ export function Unmatched() {
           No attempts left. An officer can review the application.
         </p>
       )}
+      {attemptsLeft > 0 ? null : <ClearBrowser />}
       <div className="actions">
         {attemptsLeft > 0 ? (
           <Link to="/prove/check" className="primary">
@@ -33,6 +34,7 @@ export function Unmatched() {
           My activity
         </Link>
       </div>
+      {attemptsLeft > 0 ? <ClearBrowser priority="secondary" /> : null}
     </Frame>
   );
 }

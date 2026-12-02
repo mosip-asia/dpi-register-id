@@ -1,7 +1,8 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { motion, useReducedMotion } from "motion/react";
-import { useEffect, useState, type ReactNode } from "react";
-import { identityIssued, useFlow } from "./flow";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { activityToken } from "./api";
+import { flowHoldsCitizenData, identityIssued, useFlow } from "./flow";
 
 const enrollSteps = [
   { name: "Start", to: "/" },
@@ -158,7 +159,71 @@ export function CopyValue({ value }: { value: string }) {
   );
 }
 
+export function ClearBrowser({
+  tone = "panel",
+  priority = "primary",
+}: {
+  tone?: "panel" | "bar";
+  priority?: "primary" | "secondary";
+}) {
+  const navigate = useNavigate();
+  const { reset } = useFlow();
+  const [confirming, setConfirming] = useState(false);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (confirming) confirmRef.current?.focus();
+  }, [confirming]);
+
+  function clear() {
+    reset();
+    navigate({ to: "/", replace: true });
+  }
+
+  const idleClass = tone === "bar" || priority === "secondary" ? "secondary" : "primary";
+  const actions = (
+    <div className="actions" role="group" aria-label="Clear this browser">
+      {confirming ? (
+        <>
+          <button ref={confirmRef} type="button" className="primary clear-browser-action" onClick={clear}>
+            Yes, clear this browser
+          </button>
+          <button type="button" className="quiet" onClick={() => setConfirming(false)}>
+            Not yet
+          </button>
+        </>
+      ) : (
+        <button type="button" className={`${idleClass} clear-browser-action`} onClick={() => setConfirming(true)}>
+          Clear this browser for the next person
+        </button>
+      )}
+    </div>
+  );
+
+  if (tone === "bar") return actions;
+
+  return (
+    <section className="leave-machine" aria-label="Leave this machine">
+      <p>
+        The next person on this machine should not see this visit. Clearing removes the ID, name, photo, and activity
+        from this browser. The ID on the server stays. A card already saved as a file stays in Downloads.
+      </p>
+      {actions}
+    </section>
+  );
+}
+
 export function Shell({ children }: { children: ReactNode }) {
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const flow = useFlow();
+  const staff = pathname.startsWith("/desk") || pathname.startsWith("/admin");
+  const dedicatedLeave =
+    pathname === "/id" ||
+    pathname === "/prove/verified" ||
+    pathname === "/prove/unmatched" ||
+    (pathname === "/prove/check" && flow.attemptsLeft === 0);
+  const showSharedBar = !staff && !dedicatedLeave && (flowHoldsCitizenData(flow) || Boolean(activityToken()));
+
   return (
     <>
       <header className="app-header">
@@ -180,6 +245,12 @@ export function Shell({ children }: { children: ReactNode }) {
           <Link to="/admin">Admin</Link>
         </nav>
       </header>
+      {showSharedBar ? (
+        <div className="shared-machine" role="region" aria-label="Shared machine">
+          <p>This browser still has someone's ID. Clear it before the next person uses this machine.</p>
+          <ClearBrowser tone="bar" />
+        </div>
+      ) : null}
       {children}
     </>
   );

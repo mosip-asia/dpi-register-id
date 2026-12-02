@@ -1,3 +1,4 @@
+import { Download } from "lucide-react";
 import { useEffect, useState } from "react";
 import { drawIdCard } from "./drawIdCard";
 
@@ -51,7 +52,8 @@ export function IdCard({
         <p>{failed ? "The ID card could not be drawn." : "Preparing the ID card…"}</p>
       )}
       <figcaption>Save this card. The QR code is the registration number, shown beside the name and date of birth.</figcaption>
-      <button type="button" className="quiet" disabled={!src} onClick={() => void save()}>
+      <button type="button" className="primary save-id-card" disabled={!src} onClick={() => void save()}>
+        <Download size={18} strokeWidth={1.75} aria-hidden />
         Save ID card
       </button>
     </figure>

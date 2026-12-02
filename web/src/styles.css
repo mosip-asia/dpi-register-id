@@ -559,6 +559,55 @@ textarea[aria-invalid="true"] {
   color: var(--color-ink);
 }
 
+.shared-machine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm) var(--space-lg);
+  width: min(72rem, calc(100% - 48px));
+  margin: var(--space-md) auto 0;
+  padding: var(--space-sm) var(--space-md);
+  border: var(--rule);
+  border-left: 3px solid var(--color-accent);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--color-paper-2);
+}
+
+.shared-machine p {
+  margin: 0;
+  max-width: 62ch;
+  font-size: var(--text-small);
+}
+
+.shared-machine .actions,
+.leave-machine .actions {
+  margin-top: 0;
+}
+
+.leave-machine {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-sm);
+  margin-top: var(--space-lg);
+  padding: var(--space-md) var(--space-lg);
+  border: var(--rule);
+  border-top: 3px solid var(--color-accent);
+  border-radius: var(--radius-md);
+  background: var(--color-paper-2);
+}
+
+.leave-machine p {
+  margin: 0;
+  max-width: 52ch;
+}
+
+.leave-machine .clear-browser-action,
+.shared-machine .clear-browser-action {
+  min-height: 48px;
+  font-weight: 700;
+}
+
 .status {
   margin: 0;
   padding: var(--space-md);
@@ -740,14 +789,15 @@ a.primary:hover {
 
 .id-card {
   display: grid;
-  justify-items: start;
-  gap: var(--space-xs);
-  margin: var(--space-md) 0 var(--space-xs);
+  justify-items: center;
+  gap: var(--space-sm);
+  width: min(100%, 560px);
+  margin: var(--space-lg) auto var(--space-md);
 }
 
 .id-card img {
   display: block;
-  width: min(100%, 560px);
+  width: 100%;
   height: auto;
   background: var(--color-card);
   border-radius: var(--radius-md);
@@ -760,6 +810,15 @@ a.primary:hover {
   color: var(--color-ink-3);
   font-size: var(--text-meta);
   line-height: 1.4;
+  text-align: center;
+  text-wrap: pretty;
+}
+
+.id-card .save-id-card {
+  width: 100%;
+  min-height: 48px;
+  gap: var(--space-xs);
+  font-weight: 700;
 }
 
 .qr-upload {
@@ -990,6 +1049,7 @@ a.primary:hover {
   .frame.is-plain.is-wide { width: min(76rem, calc(100% - 32px)); }
 
   .aside { margin-top: var(--space-lg); }
+  .shared-machine { width: min(44rem, calc(100% - 32px)); }
   .choice-grid,
   .paths { grid-template-columns: minmax(0, 1fr); }
   .facts p { grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--space-md); }
