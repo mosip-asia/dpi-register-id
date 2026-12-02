@@ -11,25 +11,34 @@ export function Consent() {
       stepIndex={2}
       stepCount={enrollStepCount}
       kicker="Consent"
-      title="Before we take your photo"
+      title="Before you enrol"
+      lede="To create your ID, we need your information and a scan of your face."
     >
       <div className="stack">
         <div className="panel">
+          <strong>What we collect</strong>
+          <p>
+            Your name, date of birth, gender, email, phone number, reference ID number and address. We also take a
+            face photo and make a face signature from your scan.
+          </p>
+        </div>
+        <div className="panel">
           <strong>Why</strong>
           <p>
-            We store your photo and a face signature made in this browser. When you use the ID, a new scan is
-            compared with that signature on the server.
+            To create your ID, and to check that it is you when you use it. A new scan is compared with your saved
+            face signature on the server.
           </p>
         </div>
         <div className="panel">
           <strong>Who sees it</strong>
           <p>
-            This service stores the photo and the face signature. Other services do not receive the photo.
+            Your information, photo and face signature are stored in the MOSIP ID Repository. Authorised officers can
+            see your details to help you.
           </p>
         </div>
         <div className="panel">
           <strong>How long</strong>
-          <p>We keep the photo with your ID while that ID is active in this sandbox.</p>
+          <p>We keep them while your ID is active in this sandbox.</p>
         </div>
         <fieldset className="agreements">
         <legend>Agreement</legend>
@@ -37,9 +46,10 @@ export function Consent() {
           <input
             type="checkbox"
             checked={consentAccepted}
+            aria-required="true"
             onChange={(event) => update({ consentAccepted: event.target.checked })}
           />
-          I agree to create my ID with my face photo.
+          I agree to the use of my information and face photo to create and check my ID. (required)
         </label>
         <label className="check">
           <input

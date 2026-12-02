@@ -37,7 +37,7 @@ export function Details() {
       ) : null}
       {flow.consentAccepted ? null : (
         <p className="note" role="alert">
-          Agree to the photo consent before these details.
+          Agree to the use of your information and face photo before these details.
         </p>
       )}
       <div className="actions">
