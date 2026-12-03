@@ -243,7 +243,6 @@ export function Shell({ children }: { children: ReactNode }) {
         <nav className="app-nav" aria-label="Portal">
           <Link to="/enroll/consent">Enroll</Link>
           <Link to={identityIssued(flow) ? "/id" : "/prove"}>My ID</Link>
-          {staff ? null : <a href="/api/login/start">Log in</a>}
           <Link to="/staff" aria-current={staff ? "page" : undefined}>
             Staff
           </Link>
