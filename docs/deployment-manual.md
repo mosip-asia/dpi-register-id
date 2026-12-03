@@ -190,6 +190,10 @@ docker compose up -d --build
 | `http://localhost:8081` | Mock IDRepo and UIN generator |
 | `http://localhost:8080` | Local Keycloak |
 
+Staff in the portal opens `GET /api/desk/login/start`, which sends the browser to `http://localhost:8080/realms/mosip/protocol/openid-connect/auth`. Local Keycloak 24 has no `/auth` prefix. The client is `register-id`. The redirect is `http://localhost:8000/api/desk/login/callback`. After sign-in, an officer continues to `/desk` and an admin continues to `/admin`.
+
+That container is `start-dev` with no saved realm. Recreating it leaves only `master`. The staff URL then returns 404 and the body `Realm does not exist`, which the browser shows as page not found. The app URL is not the broken part. Restore realm `mosip`, the public client `register-id` with PKCE S256, the citizen and desk callback URIs, web origin `http://localhost:8000`, realm roles `officer` and `admin`, and the local users `officer@example.com` and `admin@example.com`. The Kit still uses `https://iam.<domain>/auth`. Do not copy this local base into the chart.
+
 An optional Traefik overlay is also local only. See the legacy note in [`deployment.md`](deployment.md). Do not point a Kit environment at these hostnames.
 
 ## Check it after deploy
