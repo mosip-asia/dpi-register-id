@@ -55,7 +55,7 @@ Motion is opacity and color, 140–180ms, with `--ease-out` for reveals. `prefer
 
 ## Chrome
 
-The header is a white bar with the AIT name, a short rule, and the `register-id` wordmark. The portal nav sits on the right: Enroll, My ID, Staff. My ID opens the issued ID when this browser already holds one, and opens Prove when it does not. Staff is the only staff entry. It signs in through Keycloak and then opens `/desk` for an officer or `/admin` for an admin. On a narrow screen the header stacks and the nav wraps. The lime band is the only color in the chrome.
+The header is a white bar with the AIT name, a short rule, and the `register-id` wordmark. The portal nav sits on the right: Enroll, My ID, Staff. My ID opens the issued ID when this browser already holds one. After a face match in this tab, with no issued ID here, it opens My activity. Otherwise it opens Prove. Staff is the only staff entry. It signs in through Keycloak and then opens `/desk` for an officer or `/admin` for an admin. On a narrow screen the header stacks and the nav wraps. The lime band is the only color in the chrome.
 
 `Frame` is the page shell. Citizen steps keep the progress rail. Help and other interruptions use the same shell without the rail. Desk and activity pass `wide` so the column can grow to `76rem`. Below 900px the wide frame becomes a single column and the home path tiles stack.
 
@@ -68,7 +68,7 @@ The home screen is two tiles, not one pair of buttons.
 
 The review step no longer asks the browser to invent a UIN or draw the card before enrolment. The server allocates the number. The card on the success screen uses that number. Gender and date of birth are required with the name, email, and scan. A failed challenge, a refused camera, a weak camera, or a failed enrol is reported as an attempt so the desk can see why someone stopped.
 
-After a successful enrol or prove, the session keeps an activity token. My ID, the verified screen, and the unmatched screen link to My activity when that token exists.
+A face match stores an activity token for that registration number. Enrolment does not. The header My ID link opens the issued card, then My activity when this tab holds a grant, then Prove. The verified screen and the card page link to My activity only when the grant is for the number on screen.
 
 ## My activity (`/id/activity`)
 
