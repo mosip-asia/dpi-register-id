@@ -32,7 +32,7 @@ export function StaffLiveBanner() {
   return (
     <div className="staff-live" role="status">
       <p>{who} This browser is shared. Sign out before the next person enrolls or proves.</p>
-      <button type="button" onClick={() => void leaveStaffSession("/desk")}>
+      <button type="button" onClick={() => void leaveStaffSession("/staff")}>
         Sign out
       </button>
     </div>

@@ -26,7 +26,7 @@ A Keycloak realm role named `citizen` does not open the desk. The callback rejec
 
 **`admin`** can do everything an officer can do, plus remove a saved face, list every identity check, and manage the staff directory.
 
-The portal follows the same split. `/desk` is open to `officer` and `admin`. Correct and lock controls need `officer` or `admin`. Removing a face, and the whole `/admin` page, need `admin`.
+The portal follows the same split. `/staff` is the single sign-in. After the session is known, an officer continues to `/desk` and an admin continues to `/admin`. `/desk` is open to `officer` and `admin`. Correct and lock controls need `officer` or `admin`. Removing a face, and the whole `/admin` page, need `admin`.
 
 Writes that change a person or the directory require a reason of 3 to 200 characters.
 
@@ -112,8 +112,8 @@ These do not check a role. Enrolment and password setup still require a single-u
 | `POST /api/authenticate` | The caller supplies the UIN and a face sample | 1:1 check. A locked UIN is 423. `activityToken` is returned only when the face matched. |
 | `GET /api/login/start` | None | Redirect to citizen Keycloak login. |
 | `GET /api/login/callback` | Keycloak `code` and `state` | Sets the citizen session cookie. |
-| `GET /api/desk/login/start` | `return_to` is `/desk` or `/admin` | Redirect to staff Keycloak login. |
-| `GET /api/desk/login/callback` | Keycloak `code` and `state`, and realm role `officer` or `admin` | Sets the desk cookie and redirects to `/desk` or `/admin`. |
-| `POST /api/desk/logout` | Optional `return_to` of `/desk` or `/admin` | Deletes the desk session, clears the desk cookie, and returns a Keycloak logout URL. Keycloak sends the browser back to the desk login callback, which is already registered on the client. |
+| `GET /api/desk/login/start` | `return_to` is `/staff`, `/desk`, or `/admin`. Omitted or unknown is `/staff` | Redirect to staff Keycloak login. The portal uses `/staff`. |
+| `GET /api/desk/login/callback` | Keycloak `code` and `state`, and realm role `officer` or `admin` | Sets the desk cookie and redirects to `/staff`, `/desk`, or `/admin`. |
+| `POST /api/desk/logout` | Optional `return_to` of `/staff`, `/desk`, or `/admin` | Deletes the desk session, clears the desk cookie, and returns a Keycloak logout URL. Keycloak sends the browser back to the desk login callback, which is already registered on the client. The portal returns to `/staff`. |
 
 `GET /`, `GET /lab`, `GET /example/{id}`, and the portal paths serve HTML. They do not read or change an identity.

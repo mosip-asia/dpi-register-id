@@ -41,22 +41,6 @@
   gap: var(--space-sm) var(--space-md);
 }
 
-.desk-nav {
-  display: flex;
-  gap: var(--space-md);
-}
-
-.desk-nav a {
-  color: var(--color-ink);
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.desk-nav a[aria-current="page"] {
-  color: var(--color-accent);
-  box-shadow: inset 0 -2px 0 var(--color-lime);
-}
-
 .desk-layout,
 .admin-board {
   display: grid;

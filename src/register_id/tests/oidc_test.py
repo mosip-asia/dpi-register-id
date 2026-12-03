@@ -426,6 +426,82 @@ def test_desk_start_uses_desk_redirect_and_safe_return():
     assert unsafe["state"] != query["state"]
 
 
+def test_omitted_or_unsafe_desk_return_opens_staff():
+    started = client.get("/api/desk/login/start", follow_redirects=False)
+    omitted = {
+        key: values[0]
+        for key, values in parse_qs(urlparse(started.headers["location"]).query).items()
+    }
+    citizen = {
+        "access_token": _jwt(
+            {
+                "sub": "citizen-sub",
+                "email": "citizen@register.test",
+                "realm_access": {"roles": ["citizen"]},
+            }
+        ),
+        "id_token": _jwt({"sub": "citizen-sub"}),
+        "expires_in": 90,
+    }
+    denied = _desk_callback(omitted, citizen)
+    assert denied["response"].headers["location"] == "/staff?notice=role"
+
+    unsafe = _desk_start_query("https://evil.example/phish")
+    phish = _desk_callback(unsafe, citizen)
+    assert phish["response"].headers["location"] == "/staff?notice=role"
+
+    logout = client.post("/api/desk/logout")
+    assert any(
+        "register_id_desk_return" in cookie and "/staff" in cookie
+        for cookie in logout.headers.get_list("set-cookie")
+    )
+
+
+def test_desk_login_returns_to_the_staff_gate():
+    query = _desk_start_query("/staff")
+    access = _jwt(
+        {
+            "sub": "admin-sub",
+            "email": "admin@register.test",
+            "realm_access": {"roles": ["admin"]},
+        }
+    )
+    captured = _desk_callback(
+        query,
+        {
+            "access_token": access,
+            "id_token": _jwt({"sub": "admin-sub", "email": "admin@register.test"}),
+            "expires_in": 90,
+        },
+    )
+    assert captured["response"].status_code == 302
+    assert captured["response"].headers["location"] == "/staff"
+
+    refused = _desk_start_query("/staff")
+    citizen = _jwt(
+        {
+            "sub": "citizen-sub",
+            "email": "citizen@register.test",
+            "realm_access": {"roles": ["citizen"]},
+        }
+    )
+    denied = _desk_callback(
+        refused,
+        {
+            "access_token": citizen,
+            "id_token": _jwt({"sub": "citizen-sub"}),
+            "expires_in": 90,
+        },
+    )
+    assert denied["response"].headers["location"] == "/staff?notice=role"
+
+    logout = client.post("/api/desk/logout", params={"return_to": "/staff"})
+    assert any(
+        "register_id_desk_return" in cookie and "/staff" in cookie
+        for cookie in logout.headers.get_list("set-cookie")
+    )
+
+
 def test_desk_callback_sets_cookie_and_authorizes_citizens(monkeypatch):
     monkeypatch.setenv("REGISTER_ID_OPERATOR_TOKEN", "")
     query = _desk_start_query("/admin")
@@ -497,7 +573,7 @@ def test_desk_callback_sets_cookie_and_authorizes_citizens(monkeypatch):
         follow_redirects=False,
     )
     assert again.status_code == 302
-    assert again.headers["location"] == "/desk?notice=expired"
+    assert again.headers["location"] == "/staff?notice=expired"
 
 
 def test_repeat_desk_callback_returns_to_the_stored_path():

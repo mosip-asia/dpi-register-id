@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Navigate } from "@tanstack/react-router";
 import {
   deleteSavedFace,
   getCitizen,
@@ -18,7 +19,6 @@ import {
 } from "../api";
 import {
   StaffChrome,
-  StaffSignIn,
   PageBar,
   ReasonField,
   emailOk,
@@ -31,7 +31,7 @@ import {
 } from "./staffShared";
 
 export function Desk() {
-  const staff = useStaffSession("/desk");
+  const staff = useStaffSession();
   const [query, setQuery] = useState("");
   const [searched, setSearched] = useState(false);
   const [results, setResults] = useState<CitizenSummary[]>([]);
@@ -112,15 +112,14 @@ export function Desk() {
   }
 
   if (!staff.session) {
-    return (
-      <StaffSignIn
-        returnTo="/desk"
-        title="Officer desk"
-        lede="Search for a person, review checks, and act on citizen reports."
-        checking={staff.checking}
-        error={staff.error}
-      />
-    );
+    if (staff.checking) {
+      return (
+        <p className="status" role="status">
+          Checking access…
+        </p>
+      );
+    }
+    return <Navigate to="/staff" replace />;
   }
 
   const emailInvalid = email.trim() !== "" && !emailOk(email);

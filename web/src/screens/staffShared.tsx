@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Link, useRouterState } from "@tanstack/react-router";
+import { Navigate, useSearch } from "@tanstack/react-router";
 import { ApiError, deskLoginUrl, deskSession, leaveStaffSession } from "../api";
 import { Frame } from "../ui";
 import "./staffDashboard.css";
@@ -60,16 +60,17 @@ export function PageBar({
   );
 }
 
-const DESK_NOTICES: Record<string, string> = {
+const STAFF_NOTICES = {
   expired: "That sign-in expired. Start again from this page.",
   role: "This account needs the officer or admin role in Keycloak.",
   failed: "Sign-in could not be completed. Start again from this page.",
-};
+} as const;
 
-function readDeskNotice(): string | null {
-  const code = new URLSearchParams(window.location.search).get("notice");
-  if (!code) return null;
-  return DESK_NOTICES[code] ?? null;
+export type StaffNotice = keyof typeof STAFF_NOTICES;
+
+export function staffNotice(value: unknown): StaffNotice | undefined {
+  if (value === "expired" || value === "role" || value === "failed") return value;
+  return undefined;
 }
 
 export function reasonOk(value: string) {
@@ -135,11 +136,10 @@ export type StaffSession = {
   actor: string;
 };
 
-export function useStaffSession(returnTo: "/desk" | "/admin") {
-  const [notice] = useState(readDeskNotice);
+export function useStaffSession() {
   const [session, setSession] = useState<StaffSession | null>(null);
   const [checking, setChecking] = useState(true);
-  const [error, setError] = useState<string | null>(notice);
+  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const flight = useRef<string | null>(null);
 
@@ -161,18 +161,6 @@ export function useStaffSession(returnTo: "/desk" | "/admin") {
   }
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (!params.has("notice")) return;
-    params.delete("notice");
-    const search = params.toString();
-    window.history.replaceState(
-      null,
-      "",
-      `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`,
-    );
-  }, []);
-
-  useEffect(() => {
     let active = true;
     setChecking(true);
     deskSession()
@@ -188,7 +176,7 @@ export function useStaffSession(returnTo: "/desk" | "/admin") {
         if (!active) return;
         setSession(null);
         if (caught instanceof ApiError && caught.status === 401) {
-          setError(notice);
+          setError(null);
           return;
         }
         reject(caught);
@@ -199,8 +187,7 @@ export function useStaffSession(returnTo: "/desk" | "/admin") {
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [notice, returnTo]);
+  }, []);
 
   async function run(key: string, task: () => Promise<void>) {
     if (flight.current) return;
@@ -219,7 +206,7 @@ export function useStaffSession(returnTo: "/desk" | "/admin") {
 
   function signOut() {
     setError(null);
-    void leaveStaffSession(returnTo);
+    void leaveStaffSession("/staff");
   }
 
   return {
@@ -234,18 +221,15 @@ export function useStaffSession(returnTo: "/desk" | "/admin") {
     normalizedRole,
     canCorrect,
     canManage,
-    returnTo,
   };
 }
 
 export function StaffSignIn({
-  returnTo,
   title,
   lede,
   checking,
   error,
 }: {
-  returnTo: "/desk" | "/admin";
   title: string;
   lede: string;
   checking: boolean;
@@ -269,7 +253,7 @@ export function StaffSignIn({
             institute login page until Keycloak sends you back here.
           </p>
           <div className="actions">
-            <a className="primary" href={deskLoginUrl(returnTo)}>
+            <a className="primary" href={deskLoginUrl()}>
               Continue to Keycloak
             </a>
           </div>
@@ -298,8 +282,6 @@ export function StaffChrome({
   lede: string;
   aside?: ReactNode;
 }) {
-  const path = useRouterState({ select: (state) => state.location.pathname });
-  const isAdmin = role === "admin";
   return (
     <div className="desk-shell">
       <header className="desk-top">
@@ -311,16 +293,6 @@ export function StaffChrome({
         <div className="desk-tools">
           <p className="role-chip">{role}</p>
           {actor ? <p className="staff-actor">{actor}</p> : null}
-          <nav className="desk-nav" aria-label="Staff">
-            <Link to="/desk" aria-current={path.startsWith("/desk") ? "page" : undefined}>
-              Desk
-            </Link>
-            {isAdmin ? (
-              <Link to="/admin" aria-current={path.startsWith("/admin") ? "page" : undefined}>
-                Admin
-              </Link>
-            ) : null}
-          </nav>
           <button type="button" className="quiet" onClick={() => void onSignOut()}>
             Sign out
           </button>
@@ -333,5 +305,21 @@ export function StaffChrome({
       ) : null}
       {children}
     </div>
+  );
+}
+
+export function StaffGate() {
+  const { notice } = useSearch({ from: "/staff" });
+  const staff = useStaffSession();
+  if (staff.session) {
+    return <Navigate to={staff.canManage ? "/admin" : "/desk"} replace />;
+  }
+  return (
+    <StaffSignIn
+      title="Staff"
+      lede="Sign in once. Officers open the desk. Admins open the console."
+      checking={staff.checking}
+      error={staff.error ?? (notice ? STAFF_NOTICES[notice] : null)}
+    />
   );
 }

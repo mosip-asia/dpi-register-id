@@ -22,6 +22,7 @@ from register_id.oidc import (
     establish_session,
     load_desk_session,
     load_session,
+    staff_return_path,
     destroy_session,
 )
 
@@ -117,7 +118,7 @@ def login_start():
 
 
 @router.get("/desk/login/start")
-def desk_login_start(return_to: str = "/desk"):
+def desk_login_start(return_to: str = "/staff"):
     """Redirect staff to Keycloak. They sign in with username (email) and password there."""
     try:
         authorization_url = begin_desk_authorization(return_to)
@@ -134,11 +135,10 @@ def _desk_redirect(target: str) -> RedirectResponse:
 
 @router.get("/desk/login/callback")
 def desk_login_callback(request: Request, code: str = "", state: str = "", error: str = ""):
-    """Exchange the staff code, set the desk cookie, and return to /desk or /admin."""
+    """Exchange the staff code, set the desk cookie, and return to the staff gate or a staff page."""
     if not code:
-        remembered = request.cookies.get(DESK_RETURN_COOKIE_NAME)
-        target = remembered if remembered in {"/desk", "/admin"} else "/desk"
-        response = _desk_redirect("/desk?notice=failed" if error else target)
+        target = staff_return_path(request.cookies.get(DESK_RETURN_COOKIE_NAME))
+        response = _desk_redirect("/staff?notice=failed" if error else target)
         _clear_return_cookie(response)
         return response
     try:
@@ -160,7 +160,7 @@ def desk_login_callback(request: Request, code: str = "", state: str = "", error
 
 
 @router.post("/desk/logout")
-def desk_logout(request: Request, return_to: str = "/desk"):
+def desk_logout(request: Request, return_to: str = "/staff"):
     """Delete the desk session, clear the cookie, and point the browser at Keycloak logout."""
     try:
         end_session, back = end_desk_session(request.cookies.get(DESK_SESSION_COOKIE_NAME), return_to)

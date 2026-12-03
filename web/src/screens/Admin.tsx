@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, Navigate } from "@tanstack/react-router";
 import {
   addStaff,
   listChecks,
@@ -15,7 +15,6 @@ import {
   ReasonField,
   StaffChrome,
   usePagedRows,
-  StaffSignIn,
   emailOk,
   formatWhen,
   reasonOk,
@@ -23,7 +22,7 @@ import {
 } from "./staffShared";
 
 export function Admin() {
-  const staff = useStaffSession("/admin");
+  const staff = useStaffSession();
   const [members, setMembers] = useState<StaffMember[]>([]);
   const [allChecks, setAllChecks] = useState<IdentityCheck[]>([]);
   const [listsLoaded, setListsLoaded] = useState(false);
@@ -67,15 +66,14 @@ export function Admin() {
   }, [staff.session, staff.canManage, listsVersion]);
 
   if (!staff.session) {
-    return (
-      <StaffSignIn
-        returnTo="/admin"
-        title="Admin console"
-        lede="Manage officers and review every identity check."
-        checking={staff.checking}
-        error={staff.error}
-      />
-    );
+    if (staff.checking) {
+      return (
+        <p className="status" role="status">
+          Checking access…
+        </p>
+      );
+    }
+    return <Navigate to="/staff" replace />;
   }
 
   if (!staff.canManage) {

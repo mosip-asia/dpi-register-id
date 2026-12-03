@@ -14,6 +14,7 @@ import { Capture } from "./screens/Capture";
 import { Consent } from "./screens/Consent";
 import { Admin } from "./screens/Admin";
 import { Desk } from "./screens/Desk";
+import { StaffGate, type StaffNotice, staffNotice } from "./screens/staffShared";
 import { addressReady, detailsReady } from "./identityFields";
 import { Address } from "./screens/Address";
 import { Details } from "./screens/Details";
@@ -93,6 +94,16 @@ function ProveCheck() {
   return <FaceCheck />;
 }
 
+const staffRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/staff",
+  validateSearch: (search: Record<string, unknown>): { notice?: StaffNotice } => {
+    const notice = staffNotice(search.notice);
+    return notice ? { notice } : {};
+  },
+  component: StaffGate,
+});
+
 const routeTree = rootRoute.addChildren([
   route("/", Landing),
   route("/enroll/details", EnrollDetails),
@@ -113,6 +124,7 @@ const routeTree = rootRoute.addChildren([
   route("/prove/unmatched", Unmatched),
   route("/id", MyId),
   route("/id/activity", Activity),
+  staffRoute,
   route("/desk", Desk),
   route("/admin", Admin),
 ]);

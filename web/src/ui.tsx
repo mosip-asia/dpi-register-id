@@ -217,7 +217,8 @@ export function ClearBrowser({
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const flow = useFlow();
-  const staff = pathname.startsWith("/desk") || pathname.startsWith("/admin");
+  const staff =
+    pathname === "/staff" || pathname.startsWith("/desk") || pathname.startsWith("/admin");
   const dedicatedLeave =
     pathname === "/id" ||
     pathname === "/prove/verified" ||
@@ -242,8 +243,10 @@ export function Shell({ children }: { children: ReactNode }) {
         <nav className="app-nav" aria-label="Portal">
           <Link to="/enroll/consent">Enroll</Link>
           <Link to={identityIssued(flow) ? "/id" : "/prove"}>My ID</Link>
-          <Link to="/desk">Desk</Link>
-          <Link to="/admin">Admin</Link>
+          {staff ? null : <a href="/api/login/start">Log in</a>}
+          <Link to="/staff" aria-current={staff ? "page" : undefined}>
+            Staff
+          </Link>
         </nav>
       </header>
       {showSharedBar ? (

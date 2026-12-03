@@ -127,18 +127,20 @@ function deskAuth(token?: string | null): Record<string, string> | undefined {
   return value ? bearer(value) : undefined;
 }
 
-export function deskLoginUrl(returnTo: "/desk" | "/admin" = "/desk") {
+export type StaffReturn = "/staff" | "/desk" | "/admin";
+
+export function deskLoginUrl(returnTo: StaffReturn = "/staff") {
   return `/api/desk/login/start?return_to=${encodeURIComponent(returnTo)}`;
 }
 
-export function deskLogout(returnTo: "/desk" | "/admin" = "/desk") {
+export function deskLogout(returnTo: StaffReturn = "/staff") {
   return requestJson<{ status?: string; endSession?: string }>(
     "POST",
     `/api/desk/logout?return_to=${encodeURIComponent(returnTo)}`,
   );
 }
 
-export async function leaveStaffSession(returnTo: "/desk" | "/admin" = "/desk") {
+export async function leaveStaffSession(returnTo: StaffReturn = "/staff") {
   try {
     const result = await deskLogout(returnTo);
     if (result.endSession) {

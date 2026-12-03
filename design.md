@@ -55,7 +55,7 @@ Motion is opacity and color, 140–180ms, with `--ease-out` for reveals. `prefer
 
 ## Chrome
 
-The header is a white bar with the AIT name, a short rule, and the `register-id` wordmark. The portal nav sits on the right: Enroll, My ID, Desk, Admin. My ID opens the issued ID when this browser already holds one, and opens Prove when it does not. On a narrow screen the header stacks and the nav wraps. The lime band is the only color in the chrome.
+The header is a white bar with the AIT name, a short rule, and the `register-id` wordmark. The portal nav sits on the right: Enroll, My ID, Staff. My ID opens the issued ID when this browser already holds one, and opens Prove when it does not. Staff is the only staff entry. It signs in through Keycloak and then opens `/desk` for an officer or `/admin` for an admin. On a narrow screen the header stacks and the nav wraps. The lime band is the only color in the chrome.
 
 `Frame` is the page shell. Citizen steps keep the progress rail. Help and other interruptions use the same shell without the rail. Desk and activity pass `wide` so the column can grow to `76rem`. Below 900px the wide frame becomes a single column and the home path tiles stack.
 
@@ -78,7 +78,7 @@ With a token it shows the UIN, a status (Active, or Visit the office when an off
 
 ## Desk (`/desk`) and Admin (`/admin`)
 
-Same visual system, full width. Staff sign in through Keycloak hosted login (username preferably email, plus password). The browser hits `/api/desk/login/start`, Keycloak returns to `/api/desk/login/callback`, and an HttpOnly desk session cookie carries the realm role `officer` or `admin`. Sign-out clears that cookie. Bearer operator and legacy staff tokens still work for automation.
+Same visual system, full width. The header has one Staff link, to `/staff`. That page signs in through Keycloak hosted login (username preferably email, plus password) and sends the browser on by role: an officer to `/desk`, an admin to `/admin`. The browser hits `/api/desk/login/start` with `return_to=/staff`, Keycloak returns to `/api/desk/login/callback`, and an HttpOnly desk session cookie carries the realm role `officer` or `admin`. Sign-out clears that cookie and returns to `/staff`. Bearer operator and legacy staff tokens still work for automation. Direct visits to `/desk` or `/admin` without a session return to that same sign-in.
 
 **Officer desk (`/desk`)** is citizen work: search, open a person, activity log, and reports. Officers and admins must give a reason of at least three characters before a write:
 

@@ -57,7 +57,8 @@ _STATE_TTL_SECONDS = 600
 _DEFAULT_SESSION_TTL_SECONDS = 3600
 _REDIS_KEY_PREFIX = "register-id:oidc:"
 _STAFF_ROLES = frozenset({"officer", "admin"})
-_SAFE_RETURN_PATHS = frozenset({"/desk", "/admin"})
+_SAFE_RETURN_PATHS = frozenset({"/staff", "/desk", "/admin"})
+_STAFF_GATE = "/staff"
 
 
 class OidcError(Exception):
@@ -83,9 +84,9 @@ class OidcExchangeError(OidcError):
 class DeskCallbackError(OidcError):
     """Desk login failed. The browser should return to the desk with a notice."""
 
-    def __init__(self, message: str, *, return_to: str = "/desk", notice: str = "failed"):
+    def __init__(self, message: str, *, return_to: str = _STAFF_GATE, notice: str = "failed"):
         super().__init__(message)
-        self.return_to = return_to if return_to in _SAFE_RETURN_PATHS else "/desk"
+        self.return_to = _safe_return_to(return_to)
         self.notice = notice if notice in {"expired", "role", "failed"} else "failed"
 
 
@@ -319,11 +320,12 @@ def destroy_session(session_id: str | None) -> None:
         _STORE.delete(f"session:{session_id}")
 
 
-def begin_desk_authorization(return_to: str = "/desk") -> str:
+def begin_desk_authorization(return_to: str = _STAFF_GATE) -> str:
     """
     Build the Keycloak authorization URL for staff desk or admin login.
 
-    ``return_to`` must be ``/desk`` or ``/admin``. Raises OidcConfigError when
+    ``return_to`` must be ``/staff``, ``/desk``, or ``/admin``. An omitted or unknown path
+    returns to ``/staff``. Raises OidcConfigError when
     the client id or desk redirect URI is missing.
     """
     client_id = _required("KEYCLOAK_OIDC_CLIENT_ID")
@@ -372,7 +374,7 @@ def establish_desk_session(code: str, state: str) -> DeskSessionResult:
     verifier = pending.get("verifier")
     if not isinstance(verifier, str) or not verifier:
         raise DeskCallbackError("Unknown or expired login state", notice="expired")
-    return_to = _safe_return_to(str(pending.get("return_to") or "/desk"))
+    return_to = _safe_return_to(str(pending.get("return_to") or ""))
 
     try:
         payload = _exchange_code(code, verifier, redirect_uri=_desk_redirect_uri())
@@ -427,12 +429,11 @@ def load_desk_session(session_id: str | None) -> dict[str, str] | None:
     if not isinstance(role, str) or role.strip().lower() not in _STAFF_ROLES:
         return None
     raw_return = data.get("return_to")
-    back = raw_return if isinstance(raw_return, str) else "/desk"
     return {
         "subject": subject,
         "email": email,
         "role": role.strip().lower(),
-        "return_to": back if back in _SAFE_RETURN_PATHS else "/desk",
+        "return_to": _safe_return_to(raw_return if isinstance(raw_return, str) else ""),
     }
 
 
@@ -441,7 +442,7 @@ def destroy_desk_session(session_id: str | None) -> None:
         _STORE.delete(f"desk-session:{session_id}")
 
 
-def end_desk_session(session_id: str | None, return_to: str = "/desk") -> tuple[str | None, str]:
+def end_desk_session(session_id: str | None, return_to: str = _STAFF_GATE) -> tuple[str | None, str]:
     """Delete the desk session. Logout returns through the registered desk callback."""
     destroy_desk_session(session_id)
     back = _safe_return_to(return_to)
@@ -568,11 +569,16 @@ def _staff_role(claims: dict[str, Any]) -> str | None:
     return None
 
 
+def staff_return_path(value: str | None = None) -> str:
+    """A staff return path, or ``/staff`` when the value is omitted or unknown."""
+    return _safe_return_to(value or "")
+
+
 def _safe_return_to(value: str) -> str:
-    path = (value or "").strip() or "/desk"
+    path = (value or "").strip()
     if path in _SAFE_RETURN_PATHS:
         return path
-    return "/desk"
+    return _STAFF_GATE
 
 
 def _desk_redirect_uri() -> str:
