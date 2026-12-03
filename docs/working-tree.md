@@ -1,5 +1,9 @@
 # Feature commits on `dev`
 
+## Face login is not on `dev`
+
+Replacing the citizen password with a UIN and a face check is a large change, so it stays on its own branch, `dev-feat/face-login`. That branch is not merged into `dev`, `stg`, or `main`. Officers on `dev` still sign in with the Keycloak password. The one-time login code, the face page at `/login/face`, and the Keycloak provider in `keycloak/face-login/` exist only on `dev-feat/face-login`.
+
 These commits were rebased onto `origin/dev` (`8fb1efb`, skip-blink and the relaxed EAR limits) and fast-forwarded onto `dev`.
 
 | Commit | Feat |

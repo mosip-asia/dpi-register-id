@@ -65,6 +65,8 @@ Reads omit face bytes, embeddings, and CBEFF.
 
 A citizen is not a staff role. Two separate proofs exist, and neither one can call a staff route.
 
+The UIN and face login below is isolated on `dev-feat/face-login`. It is not merged into `dev`. It is a large change: a Keycloak provider replaces only the citizen password. Desk and Admin on `dev` still use the password form.
+
 ### Keycloak login
 
 `GET /api/login/start` sends the browser to Keycloak. `GET /api/login/callback` stores a session id in an HttpOnly cookie. The JSON body is `authenticated`, `subject`, and `uin` when the token carried a UIN. It does not return a Keycloak access token.
