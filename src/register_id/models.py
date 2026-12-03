@@ -237,6 +237,12 @@ class AuthRequest(BaseModel):
         return self
 
 
+class FaceLoginRequest(AuthRequest):
+    """A face check bound to one Keycloak login attempt. The attempt is not a credential."""
+
+    attempt: str = Field(..., min_length=32, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+
+
 class CredentialRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

@@ -63,6 +63,9 @@ services:
       KC_HEALTH_ENABLED: "true"
     ports:
       - "${KEYCLOAK_PORT}:8080"
+    volumes:
+      # scripts/keycloak-face-login.sh copies the jar here. An empty directory starts Keycloak without the provider.
+      - ./keycloak/providers:/opt/keycloak/providers:ro
     healthcheck:
       test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080"]
       interval: 10s

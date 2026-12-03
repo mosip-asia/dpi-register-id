@@ -65,6 +65,21 @@ def _keycloak_call(method: str, url: str, *, idempotent: bool = False, **kwargs)
                 delay = min(delay * 2, 5.0)
 
 
+_STAFF_REALM_ROLES = frozenset({"officer", "admin"})
+
+
+@dataclass
+class CitizenLoginLookup:
+    """Whether this UIN may complete a face login.
+
+    ``ready`` carries the Keycloak username. ``rejected`` is a missing, disabled,
+    or staff user. ``unavailable`` means the admin API could not be asked.
+    """
+
+    status: str
+    username: str = ""
+
+
 @dataclass
 class ProvisionResult(int):
     """Outcome of provision_citizen.
@@ -278,6 +293,79 @@ class KeycloakBridgeClient:
         if updated.status_code in (200, 204):
             return ProvisionResult(True, False, "enabled updated")
         return ProvisionResult(False, False, f"keycloak status {updated.status_code}")
+
+    def citizen_login_username(self, uin: str) -> CitizenLoginLookup:
+        """
+        Username for a face login.
+
+        The realm user must carry this UIN, be enabled, use the UIN as the
+        username, and have neither realm role officer nor admin. This method
+        does not create a user and does not send a credential.
+        """
+        if not self.base_url or not self.realm:
+            return CitizenLoginLookup("unavailable")
+        admin_token = self.get_admin_token()
+        if not admin_token:
+            return CitizenLoginLookup("unavailable")
+        users_url = f"{self.base_url}/admin/realms/{self.realm}/users"
+        headers = _auth_headers(admin_token)
+        try:
+            res = _keycloak_call(
+                "get",
+                users_url,
+                idempotent=True,
+                params={"q": f"uin:{uin}"},
+                headers=headers,
+            )
+        except requests.RequestException:
+            logger.error("Keycloak user lookup request failed")
+            return CitizenLoginLookup("unavailable")
+        if res.status_code != 200:
+            return CitizenLoginLookup("unavailable")
+        try:
+            body = res.json()
+        except ValueError:
+            return CitizenLoginLookup("unavailable")
+        matches = [
+            user
+            for user in body
+            if isinstance(user, dict) and _uin_state(user, uin) == "match"
+        ] if isinstance(body, list) else []
+        if len(matches) != 1:
+            return CitizenLoginLookup("rejected")
+        user = matches[0]
+        username = user.get("username")
+        user_id = user.get("id")
+        if not isinstance(username, str) or username != uin or not user_id:
+            return CitizenLoginLookup("rejected")
+        if user.get("enabled") is not True:
+            return CitizenLoginLookup("rejected")
+        try:
+            roles = _keycloak_call(
+                "get",
+                f"{users_url}/{user_id}/role-mappings/realm",
+                idempotent=True,
+                headers=headers,
+            )
+        except requests.RequestException:
+            logger.error("Keycloak role lookup request failed")
+            return CitizenLoginLookup("unavailable")
+        if roles.status_code != 200:
+            return CitizenLoginLookup("unavailable")
+        try:
+            role_body = roles.json()
+        except ValueError:
+            return CitizenLoginLookup("unavailable")
+        if not isinstance(role_body, list):
+            return CitizenLoginLookup("unavailable")
+        names = {
+            str(item.get("name", "")).strip().lower()
+            for item in role_body
+            if isinstance(item, dict)
+        }
+        if names & _STAFF_REALM_ROLES:
+            return CitizenLoginLookup("rejected")
+        return CitizenLoginLookup("ready", username)
 
 
 def _auth_headers(token: str) -> dict[str, str]:

@@ -55,7 +55,7 @@ Motion is opacity and color, 140–180ms, with `--ease-out` for reveals. `prefer
 
 ## Chrome
 
-The header is a white bar with the AIT name, a short rule, and the `register-id` wordmark. The portal nav sits on the right: Enroll, My ID, Staff. My ID opens the issued ID when this browser already holds one, and opens Prove when it does not. Staff is the only staff entry. It signs in through Keycloak and then opens `/desk` for an officer or `/admin` for an admin. On a narrow screen the header stacks and the nav wraps. The lime band is the only color in the chrome.
+The header is a white bar with the AIT name, a short rule, and the `register-id` wordmark. The portal nav sits on the right: Enroll, My ID, Log in, Staff. My ID opens the issued ID when this browser already holds one, and opens Prove when it does not. Log in starts the citizen Keycloak sign-in at `GET /api/login/start`. After a face match, the browser returns to `/login`, which reads the citizen session cookie. Staff screens do not show Log in. Staff is the only staff entry. It signs in through Keycloak and then opens `/desk` for an officer or `/admin` for an admin. On a narrow screen the header stacks and the nav wraps. The lime band is the only color in the chrome.
 
 `Frame` is the page shell. Citizen steps keep the progress rail. Help and other interruptions use the same shell without the rail. Desk and activity pass `wide` so the column can grow to `76rem`. Below 900px the wide frame becomes a single column and the home path tiles stack.
 

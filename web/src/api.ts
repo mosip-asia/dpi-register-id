@@ -308,6 +308,39 @@ export function verifyFace(input: { uin: string; probeDescriptor: number[]; live
   return postJson<VerifyResult>("/api/authenticate", input);
 }
 
+export type FaceLoginResult = VerifyResult & {
+  loginCode?: string | null;
+  citizen?: { uin?: string };
+};
+
+export function loginWithFace(input: {
+  uin: string;
+  attempt: string;
+  probeDescriptor: number[];
+  liveness: LivenessReport;
+}) {
+  return postJson<FaceLoginResult>("/api/login/face", input);
+}
+
+export async function faceLoginTarget(returnTo: string) {
+  const response = await fetch(`/api/login/face/target?return=${encodeURIComponent(returnTo)}`);
+  if (!response.ok) throw await readError(response);
+  return response.json() as Promise<{ ok: boolean }>;
+}
+
+export type CitizenLogin = { subject: string; uin?: string };
+
+export async function loginSession(): Promise<CitizenLogin | null> {
+  const response = await fetch("/api/login/session");
+  if (response.status === 401) return null;
+  if (!response.ok) throw await readError(response);
+  return response.json() as Promise<CitizenLogin>;
+}
+
+export async function loginLogout() {
+  await fetch("/api/login/logout", { method: "POST" });
+}
+
 export type ApplicationReason = "no-camera" | "camera-quality";
 
 export type ApplicationDraft = {

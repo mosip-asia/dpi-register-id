@@ -115,6 +115,9 @@ def test_login_routes_are_registered():
     assert "/api/login/callback" in paths
     assert "/api/login/session" in paths
     assert "/api/login/logout" in paths
+    assert "/api/login/face/target" in paths
+    assert "/api/login/code/redeem" in paths
+    assert "/api/login/face" in paths
     assert "/api/desk/login/start" in paths
     assert "/api/desk/login/callback" in paths
     assert "/api/desk/logout" in paths
@@ -201,6 +204,32 @@ def test_callback_sets_httponly_session_and_hides_the_access_token():
     post.assert_not_called()
     assert replay.status_code == 400
     assert AUTH_CODE not in replay.text
+
+
+def test_browser_callback_redirects_to_the_signed_in_page():
+    query = _start_query()
+    id_token = _jwt({"sub": "citizen-sub", "uin": "111122223333"})
+
+    def fake_post(url, data=None, timeout=None, allow_redirects=None):
+        return _TokenResponse(
+            200,
+            {"access_token": ACCESS_TOKEN, "id_token": id_token, "token_type": "Bearer", "expires_in": 120},
+        )
+
+    with patch("register_id.oidc.requests.post", side_effect=fake_post):
+        response = client.get(
+            "/api/login/callback",
+            params={"code": AUTH_CODE, "state": query["state"]},
+            headers={"Accept": "text/html"},
+            follow_redirects=False,
+        )
+    assert response.status_code == 302
+    assert response.headers["location"] == "/login"
+    cookie = SimpleCookie()
+    cookie.load(response.headers["set-cookie"])
+    assert cookie[SESSION_COOKIE_NAME].value
+    session = client.get("/api/login/session")
+    assert session.json()["uin"] == "111122223333"
 
 
 def test_session_omits_uin_when_the_claim_is_absent():

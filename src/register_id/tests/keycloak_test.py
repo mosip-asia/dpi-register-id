@@ -389,6 +389,41 @@ def test_service_account_token_uses_the_application_realm(monkeypatch, caplog):
     assert secret not in caplog.text
 
 
+def test_citizen_login_username_rejects_staff_and_disabled_users(monkeypatch):
+    def post(url, data=None, json=None, headers=None, timeout=None):
+        if url.endswith("/protocol/openid-connect/token"):
+            return FakeResponse(200, {"access_token": ADMIN_TOKEN})
+        raise AssertionError(f"unexpected POST {url}")
+
+    users = {
+        "citizen": user_record([UIN], username=UIN) | {"enabled": True},
+        "officer": user_record([UIN], username=UIN, user_id="officer-1") | {"enabled": True},
+        "disabled": user_record([UIN], username=UIN) | {"enabled": False},
+    }
+    roles = {
+        "user-1": [],
+        "officer-1": [{"name": "officer"}],
+    }
+    current = "citizen"
+
+    def get(url, params=None, headers=None, timeout=None):
+        if url.endswith("/users"):
+            return FakeResponse(200, [users[current]])
+        if url.endswith("/role-mappings/realm"):
+            user_id = url.split("/users/")[1].split("/")[0]
+            return FakeResponse(200, roles[user_id])
+        raise AssertionError(url)
+
+    monkeypatch.setattr(keycloak.requests, "post", post)
+    monkeypatch.setattr(keycloak.requests, "get", get)
+    bridge = make_client()
+    assert bridge.citizen_login_username(UIN) == keycloak.CitizenLoginLookup("ready", UIN)
+    current = "officer"
+    assert bridge.citizen_login_username(UIN).status == "rejected"
+    current = "disabled"
+    assert bridge.citizen_login_username(UIN).status == "rejected"
+
+
 def _scalar_items(value: Any, key: str = ""):
     if isinstance(value, dict):
         for child_key, child in value.items():

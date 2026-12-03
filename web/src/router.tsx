@@ -21,7 +21,9 @@ import { Details } from "./screens/Details";
 import { FaceCheck } from "./screens/FaceCheck";
 import { FixDetail } from "./screens/FixDetail";
 import { Help } from "./screens/Help";
+import { CitizenSession } from "./screens/CitizenSession";
 import { Landing } from "./screens/Landing";
+import { LoginFace } from "./screens/LoginFace";
 import { MyId } from "./screens/MyId";
 import { Paused } from "./screens/Paused";
 import { Ready } from "./screens/Ready";
@@ -124,6 +126,8 @@ const routeTree = rootRoute.addChildren([
   route("/prove/unmatched", Unmatched),
   route("/id", MyId),
   route("/id/activity", Activity),
+  route("/login", CitizenSession),
+  route("/login/face", LoginFace),
   staffRoute,
   route("/desk", Desk),
   route("/admin", Admin),

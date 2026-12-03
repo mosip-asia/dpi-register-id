@@ -20,6 +20,7 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Body, Header, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from register_id.access import (
     ADMIN_ROLES,
@@ -75,6 +76,7 @@ from register_id.face_descriptor import (
 from register_id.idrepo import get_idrepo_client
 from register_id.idrepo_client import IDRepoClient
 from register_id.keycloak import get_keycloak_client
+from register_id.login_code import issue_code
 from register_id.oidc import DESK_SESSION_COOKIE_NAME
 from register_id import staff as staff_directory
 from register_id.liveness import create_liveness_challenge, evaluate_liveness
@@ -89,6 +91,7 @@ from register_id.models import (
     DemographicsUpdate,
     EnrollRequest,
     FaceChallenge,
+    FaceLoginRequest,
     FaceChallengeRequest,
     LivenessChallenge,
     LivenessRequest,
@@ -1781,3 +1784,39 @@ def authenticate_citizen_endpoint(req: AuthRequest, request: Request):
         req.uin,
         check_id,
     )
+
+
+@router.post("/login/face")
+def login_face(req: FaceLoginRequest, request: Request):
+    """
+    Face check for a Keycloak login attempt.
+
+    A login code is returned only when the face was compared and matched, the
+    UIN is not locked, and login is not disabled. The code is not written to
+    the audit log, IDRepo, or the activity grant. ``POST /api/authenticate``
+    does not return one.
+    """
+    auth_req = AuthRequest.model_validate(req.model_dump(exclude={"attempt"}))
+    result = authenticate_citizen_endpoint(auth_req, request)
+    body = result.model_dump()
+    body["loginCode"] = _login_code_for(result, req.attempt)
+    response = JSONResponse(body)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _login_code_for(result: AuthResponse, attempt: str) -> str | None:
+    if not result.isFaceMatch or not result.compared:
+        return None
+    stored = str((result.citizen or {}).get("uin") or "").strip()
+    if not stored:
+        return None
+    identity = get_idrepo_client().find_identity(stored)
+    if not identity or identity.get("login_disabled"):
+        return None
+    try:
+        return issue_code(stored, attempt)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Login attempt is missing.") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="The login code could not be stored.") from exc

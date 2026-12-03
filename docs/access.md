@@ -73,8 +73,11 @@ A citizen is not a staff role. Two separate proofs exist, and neither one can ca
 |---|---|---|
 | `GET /api/login/session` | The citizen cookie | `{ subject, uin? }`. 401 when the cookie is missing or expired. |
 | `POST /api/login/logout` | Anyone | Deletes that session and clears the cookie. |
+| `GET /api/login/face/target` | None | `{ ok: true }` when `return` is this realm's Keycloak login action on `KEYCLOAK_PUBLIC_URL`. Anything else is 400. |
+| `POST /api/login/face` | The caller supplies the UIN, a face sample, and the Keycloak attempt | Same comparison as `POST /api/authenticate`. `loginCode` is returned only when the face was compared and matched, the UIN is not locked, and login is not disabled. The code is not the activity grant. |
+| `POST /api/login/code/redeem` | Header `X-Register-Id-Face-Login` matching `FACE_LOGIN_REDEEM_SECRET` | Consumes that one-time code for that attempt and UIN. Success is `{ username }` for an enabled Keycloak user whose username is the UIN and who has neither realm role `officer` nor `admin`. A wrong secret, a replay, an expired code, and a staff user are the same 401. |
 
-That cookie does not authorize `/api/citizens`, `/api/me/activity`, the desk, or any other route.
+That cookie does not authorize `/api/citizens`, `/api/me/activity`, the desk, or any other route. The login code does not either. A browser that accepts HTML is redirected from `GET /api/login/callback` to `/login` after the cookie is set.
 
 ### Activity grant
 
@@ -111,7 +114,10 @@ These do not check a role. Enrolment and password setup still require a single-u
 | `POST /api/prove/lookup` | Body `uin` | Whether that registration number is in the registry. An unknown number returns `found: false` and the citizen not-found sentence. No name, email, or face, and no face check is recorded. |
 | `POST /api/authenticate` | The caller supplies the UIN and a face sample | 1:1 check. A locked UIN is 423. `activityToken` is returned only when the face matched. |
 | `GET /api/login/start` | None | Redirect to citizen Keycloak login. |
-| `GET /api/login/callback` | Keycloak `code` and `state` | Sets the citizen session cookie. |
+| `GET /api/login/callback` | Keycloak `code` and `state` | Sets the citizen session cookie. A browser is sent to `/login`. |
+| `GET /api/login/face/target` | Query `return` | Checks the Keycloak action URL before the browser posts the login code. |
+| `POST /api/login/face` | UIN, face sample, and Keycloak attempt | Issues `loginCode` only after a compared face match. |
+| `POST /api/login/code/redeem` | `X-Register-Id-Face-Login` and the one-time code | Keycloak asks whether that code is still good. |
 | `GET /api/desk/login/start` | `return_to` is `/staff`, `/desk`, or `/admin`. Omitted or unknown is `/staff` | Redirect to staff Keycloak login. The portal uses `/staff`. |
 | `GET /api/desk/login/callback` | Keycloak `code` and `state`, and realm role `officer` or `admin` | Sets the desk cookie and redirects to `/staff`, `/desk`, or `/admin`. |
 | `POST /api/desk/logout` | Optional `return_to` of `/staff`, `/desk`, or `/admin` | Deletes the desk session, clears the desk cookie, and returns a Keycloak logout URL. Keycloak sends the browser back to the desk login callback, which is already registered on the client. The portal returns to `/staff`. |
