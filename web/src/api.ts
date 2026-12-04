@@ -725,6 +725,17 @@ export async function listStaff(token?: string | null) {
   return readRows(body).map(readStaff).filter((row): row is StaffMember => row !== null);
 }
 
+/** People with a login whose name or ID number matches. role is "" for a citizen. */
+export async function searchPeople(query: string, token?: string | null) {
+  const body = await requestJson<unknown>(
+    "GET",
+    `/api/staff/search?q=${encodeURIComponent(query)}`,
+    undefined,
+    deskAuth(token),
+  );
+  return readRows(body).map(readStaff).filter((row): row is StaffMember => row !== null);
+}
+
 /** Give an ID number the officer or admin role in Keycloak. */
 export function giveStaffRole(
   input: { uin: string; role: "officer" | "admin"; reason: string },

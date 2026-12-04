@@ -57,6 +57,7 @@ Reads omit face bytes, embeddings, and CBEFF.
 | `POST /api/citizens/{uin}/delete-face` | admin | Remove the saved face. Body includes `reason`. |
 | `GET /api/checks` | admin | Authenticate events for every citizen. `limit` is 1 to 500, default 100. |
 | `GET /api/staff` | admin | Keycloak users whose username is their UIN and who hold `officer` or `admin`: `uin`, `name`, `role`. 503 when Keycloak cannot be asked. |
+| `GET /api/staff/search?q=` | admin | Login users whose name or UIN matches, with `role` (`""` for a citizen). |
 | `POST /api/staff` | admin | Body `uin`, `role`, `reason`. Gives that realm role and removes the other. 404 when the UIN has no enabled login user. 409 for your own UIN. |
 | `POST /api/staff/{uin}/role` | admin | Switch between `officer` and `admin`. Body includes `reason`. 409 for your own UIN. |
 | `DELETE /api/staff/{uin}` | admin | Take both roles away; the person stays a citizen. Body includes `reason`. 409 for your own UIN. |

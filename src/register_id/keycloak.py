@@ -390,6 +390,43 @@ class KeycloakBridgeClient:
         staff.sort(key=lambda row: (row["role"] != "admin", row["name"].casefold(), row["uin"]))
         return staff
 
+    def find_people(self, query: str, limit: int = 20) -> list[dict[str, str]] | None:
+        """
+        Login users (username = UIN) matching a name or ID number, with their staff role.
+
+        role is "" for a citizen with no staff role. None means Keycloak could not be asked.
+        """
+        realm_url = self._realm_url()
+        admin_token = self.get_admin_token() if realm_url else None
+        if not admin_token:
+            return None
+        headers = _auth_headers(admin_token)
+        try:
+            res = _keycloak_call(
+                "get",
+                f"{realm_url}/users",
+                idempotent=True,
+                params={"search": query, "first": 0, "max": limit},
+                headers=headers,
+            )
+            if res.status_code != 200:
+                return None
+            body = res.json()
+            if not isinstance(body, list):
+                return None
+            people: list[dict[str, str]] = []
+            for user in body:
+                if not isinstance(user, dict) or not _uin_login_user(user):
+                    continue
+                names = self._realm_role_names(realm_url, user["id"], headers)
+                if names is None:
+                    return None
+                people.append({"uin": user["username"], "name": _display_name(user), "role": _staff_role(names)})
+        except (requests.RequestException, ValueError):
+            logger.error("Keycloak people search failed")
+            return None
+        return people
+
     def set_staff_role(self, uin: str, role: str | None) -> str:
         """
         Give this UIN exactly one staff role, or none when role is None.

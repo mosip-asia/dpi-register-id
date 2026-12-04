@@ -5,7 +5,7 @@ import {
   listChecks,
   listStaff,
   removeStaff,
-  setStaffRole,
+  searchPeople,
   type IdentityCheck,
   type StaffMember,
 } from "../api";
@@ -19,17 +19,94 @@ import {
   useStaffSession,
 } from "./staffShared";
 
+type Run = (key: string, work: () => Promise<void>) => Promise<unknown> | void;
+
+/** One person: their role now, and buttons to give officer, give admin, or remove the role. */
+function PersonCard({
+  person,
+  self,
+  busy,
+  run,
+  onChanged,
+}: {
+  person: StaffMember;
+  self: boolean;
+  busy: string | null | undefined;
+  run: Run;
+  onChanged: () => void;
+}) {
+  const [reason, setReason] = useState("");
+  const key = `staff-${person.uin}`;
+  const rowBusy = busy === key;
+  const ready = reasonOk(reason) && !rowBusy;
+  const roleText = person.role || "none (citizen)";
+
+  function change(role: "officer" | "admin" | null) {
+    void run(key, async () => {
+      if (role) await giveStaffRole({ uin: person.uin, role, reason: reason.trim() });
+      else await removeStaff(person.uin, reason.trim());
+      setReason("");
+      onChanged();
+    });
+  }
+
+  return (
+    <li>
+      <p>
+        <strong>{person.name || "No name"}</strong>
+        {self ? " (you)" : ""}
+      </p>
+      <p className="uin">{person.uin}</p>
+      <p>Role: {roleText}</p>
+      {self ? (
+        <p>You cannot change your own role. Another admin can.</p>
+      ) : (
+        <form onSubmit={(event) => event.preventDefault()}>
+          <ReasonField id={`staff-reason-${person.uin}`} value={reason} onChange={setReason} />
+          <div className="actions">
+            <button
+              type="button"
+              className="secondary"
+              disabled={!ready || person.role === "officer"}
+              aria-busy={rowBusy}
+              onClick={() => change("officer")}
+            >
+              Make officer
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={!ready || person.role === "admin"}
+              aria-busy={rowBusy}
+              onClick={() => change("admin")}
+            >
+              Make admin
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={!ready || !person.role}
+              aria-busy={rowBusy}
+              onClick={() => change(null)}
+            >
+              Remove role
+            </button>
+          </div>
+        </form>
+      )}
+    </li>
+  );
+}
+
 export function Admin() {
   const staff = useStaffSession();
   const [members, setMembers] = useState<StaffMember[]>([]);
   const [allChecks, setAllChecks] = useState<IdentityCheck[]>([]);
   const [listsLoaded, setListsLoaded] = useState(false);
   const [listsVersion, setListsVersion] = useState(0);
-  const [staffUin, setStaffUin] = useState("");
-  const [staffRole, setStaffRolePick] = useState<"officer" | "admin">("officer");
-  const [staffReason, setStaffReason] = useState("");
-  const [rowReasons, setRowReasons] = useState<Record<string, string>>({});
-  const [rowRoles, setRowRoles] = useState<Record<string, "officer" | "admin">>({});
+  const [query, setQuery] = useState("");
+  const [searched, setSearched] = useState("");
+  const [found, setFound] = useState<StaffMember[] | null>(null);
   const checkPages = usePagedRows(allChecks);
 
   useEffect(() => {
@@ -41,13 +118,6 @@ export function Admin() {
         if (!active) return;
         setMembers(nextMembers);
         setAllChecks(rows);
-        setRowRoles((current) => {
-          const next = { ...current };
-          for (const member of nextMembers) {
-            next[member.uin] = member.role === "admin" ? "admin" : "officer";
-          }
-          return next;
-        });
       })
       .catch((caught: unknown) => {
         if (active) staff.reject(caught);
@@ -60,6 +130,13 @@ export function Admin() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [staff.session, staff.canManage, listsVersion]);
+
+  function search(text: string) {
+    void staff.run("search", async () => {
+      setFound(await searchPeople(text));
+      setSearched(text);
+    });
+  }
 
   if (!staff.session) {
     if (staff.checking) {
@@ -92,15 +169,17 @@ export function Admin() {
     );
   }
 
-  const uinInvalid = staffUin.trim() !== "" && !/^\d{6,32}$/.test(staffUin.trim());
-  const addReady =
-    /^\d{6,32}$/.test(staffUin.trim()) && reasonOk(staffReason) && staff.busy !== "add-staff";
   const self = staff.session.actor;
+  const searchReady = query.trim().length >= 2 && staff.busy !== "search";
+  const refresh = () => {
+    setListsVersion((current) => current + 1);
+    if (searched) search(searched);
+  };
 
   return (
     <StaffChrome
       title="Admin console"
-      lede="Give officer or admin roles by ID number, and review all checks."
+      lede="Find a person, give or remove their officer or admin role, and review all checks."
       role={staff.normalizedRole}
       actor={staff.session.actor}
       error={staff.error}
@@ -115,59 +194,53 @@ export function Admin() {
       <section className="desk-panel">
         <h2>Staff</h2>
         <p>
-          Staff are citizens with a role. Type their ID number and pick a role. They then log in on
-          the Staff page with their ID number and face. They must have registered first.
+          Staff are citizens with a role. Find the person by name or ID number, then give or remove
+          their role. They log in on the Staff page with their ID number and face.
         </p>
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            if (!addReady) return;
-            void staff.run("add-staff", async () => {
-              await giveStaffRole({ uin: staffUin.trim(), role: staffRole, reason: staffReason.trim() });
-              setStaffUin("");
-              setStaffRolePick("officer");
-              setStaffReason("");
-              setListsVersion((current) => current + 1);
-            });
+            if (searchReady) search(query.trim());
           }}
         >
-          <div className="stack">
-            <label htmlFor="staff-uin">
-              ID number
-              <input
-                id="staff-uin"
-                inputMode="numeric"
-                autoComplete="off"
-                value={staffUin}
-                aria-invalid={uinInvalid || undefined}
-                onChange={(event) => setStaffUin(event.target.value)}
-              />
-            </label>
-            <label htmlFor="staff-role">
-              Role
-              <select
-                id="staff-role"
-                value={staffRole}
-                onChange={(event) => setStaffRolePick(event.target.value === "admin" ? "admin" : "officer")}
-              >
-                <option value="officer">officer</option>
-                <option value="admin">admin</option>
-              </select>
-            </label>
-            <ReasonField id="staff-add-reason" value={staffReason} onChange={setStaffReason} />
-          </div>
-          {uinInvalid ? (
-            <p className="note" role="alert">
-              Type the ID number with digits only.
-            </p>
-          ) : null}
+          <label htmlFor="staff-search">
+            Name or ID number
+            <input
+              id="staff-search"
+              autoComplete="off"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
           <div className="actions">
-            <button type="submit" className="primary" disabled={!addReady} aria-busy={staff.busy === "add-staff"}>
-              Give role
+            <button type="submit" className="primary" disabled={!searchReady} aria-busy={staff.busy === "search"}>
+              Search
             </button>
           </div>
         </form>
+        {found !== null ? (
+          found.length === 0 ? (
+            <p className="note" role="status">
+              No one found for "{searched}". The person must register first. People who registered
+              before ID + face login have no login yet.
+            </p>
+          ) : (
+            <ul className="pick-list">
+              {found.map((person) => (
+                <PersonCard
+                  key={`found-${person.uin}`}
+                  person={person}
+                  self={person.uin === self}
+                  busy={staff.busy}
+                  run={staff.run}
+                  onChanged={refresh}
+                />
+              ))}
+            </ul>
+          )
+        ) : null}
 
+        <h3>Officers and admins now</h3>
         {!listsLoaded ? (
           <p className="status" role="status">
             Loading staff…
@@ -176,94 +249,16 @@ export function Admin() {
           <p>No officers or admins yet.</p>
         ) : (
           <ul className="pick-list">
-            {members.map((member) => {
-              const rowReason = rowReasons[member.uin] ?? "";
-              const nextRole = rowRoles[member.uin] ?? (member.role === "admin" ? "admin" : "officer");
-              const rowBusy = staff.busy === `staff-${member.uin}`;
-              if (member.uin === self) {
-                return (
-                  <li key={member.uin}>
-                    <p>
-                      <strong>{member.name || "No name"}</strong> (you)
-                    </p>
-                    <p className="uin">{member.uin}</p>
-                    <p>Role: {member.role}. Another admin can change your own role.</p>
-                  </li>
-                );
-              }
-              return (
-                <li key={member.uin}>
-                  <p>
-                    <strong>{member.name || "No name"}</strong>
-                    {member.uin === self ? " (you)" : ""}
-                  </p>
-                  <p className="uin">{member.uin}</p>
-                  <p>Role: {member.role}</p>
-                  <form onSubmit={(event) => event.preventDefault()}>
-                    <div className="stack">
-                      <ReasonField
-                        id={`staff-reason-${member.uin}`}
-                        value={rowReason}
-                        onChange={(value) =>
-                          setRowReasons((current) => ({ ...current, [member.uin]: value }))
-                        }
-                      />
-                      <label htmlFor={`staff-role-${member.uin}`}>
-                        Role
-                        <select
-                          id={`staff-role-${member.uin}`}
-                          value={nextRole}
-                          onChange={(event) =>
-                            setRowRoles((current) => ({
-                              ...current,
-                              [member.uin]: event.target.value === "admin" ? "admin" : "officer",
-                            }))
-                          }
-                        >
-                          <option value="officer">officer</option>
-                          <option value="admin">admin</option>
-                        </select>
-                      </label>
-                    </div>
-                    <div className="actions">
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={!reasonOk(rowReason) || rowBusy || nextRole === member.role}
-                        aria-busy={rowBusy}
-                        onClick={() =>
-                          void staff.run(`staff-${member.uin}`, async () => {
-                            await setStaffRole(member.uin, {
-                              role: nextRole,
-                              reason: rowReason.trim(),
-                            });
-                            setRowReasons((current) => ({ ...current, [member.uin]: "" }));
-                            setListsVersion((current) => current + 1);
-                          })
-                        }
-                      >
-                        Save role
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={!reasonOk(rowReason) || rowBusy}
-                        aria-busy={rowBusy}
-                        onClick={() =>
-                          void staff.run(`staff-${member.uin}`, async () => {
-                            await removeStaff(member.uin, rowReason.trim());
-                            setRowReasons((current) => ({ ...current, [member.uin]: "" }));
-                            setListsVersion((current) => current + 1);
-                          })
-                        }
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </form>
-                </li>
-              );
-            })}
+            {members.map((person) => (
+              <PersonCard
+                key={`staff-${person.uin}-${person.role}`}
+                person={person}
+                self={person.uin === self}
+                busy={staff.busy}
+                run={staff.run}
+                onChanged={refresh}
+              />
+            ))}
           </ul>
         )}
       </section>

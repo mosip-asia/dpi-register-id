@@ -259,6 +259,12 @@ class FakeStaffKeycloak:
             return None
         return [{"uin": uin, "name": self.users[uin], "role": role} for uin, role in self.roles.items()]
 
+    def find_people(self, query):
+        if self.down:
+            return None
+        return [{"uin": u, "name": n, "role": self.roles.get(u, "")} for u, n in self.users.items()
+                if query in u or query.casefold() in n.casefold()]
+
     def set_staff_role(self, uin, role):
         if self.down:
             return "unavailable"
@@ -305,6 +311,8 @@ def test_admin_manages_staff_face_and_all_checks(isolated, monkeypatch):
     monkeypatch.setattr("register_id.api.get_keycloak_client", lambda: keycloak)
     reason = "New desk officer for the registry window"
 
+    found = client.get("/api/staff/search", params={"q": "niko"}, headers=headers)
+    assert found.json() == [{"uin": "5019732071", "name": "Niko Desk", "role": ""}]
     created = client.post("/api/staff", headers=headers, json={"uin": "5019732071", "role": "officer", "reason": reason})
     assert created.status_code == 200
     assert created.json() == {"uin": "5019732071", "role": "officer"}

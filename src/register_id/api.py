@@ -918,6 +918,20 @@ def list_staff(request: Request, authorization: str | None = Header(default=None
     return staff
 
 
+@router.get("/staff/search")
+def search_people(
+    request: Request,
+    q: str = Query(..., min_length=2, max_length=100),
+    authorization: str | None = Header(default=None),
+):
+    """People with a login whose name or ID number matches, with their role ("" = citizen)."""
+    _require_operator(authorization, ADMIN_ROLES, request)
+    people = get_keycloak_client().find_people(q.strip())
+    if people is None:
+        raise HTTPException(status_code=503, detail=_STAFF_KEYCLOAK_DOWN)
+    return people
+
+
 @router.post("/staff")
 def give_staff_role(body: StaffCreate, request: Request, authorization: str | None = Header(default=None)):
     """Give an ID number the officer or admin role in Keycloak."""
