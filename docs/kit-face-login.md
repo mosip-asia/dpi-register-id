@@ -2,6 +2,10 @@
 
 Everyone signs in to register-id with their ID number (UIN) and their face: citizens on **My ID**, and officers and admins on **Staff**. A Keycloak 16.1.1 plug-in does this. This page lists what the Kit needs. Locally, `scripts/keycloak_face_login.py` does steps 3 to 6 for you.
 
+> **Order matters.** This release removes password login and the old staff tokens. Once the new image runs, nobody can log in to My ID or Staff until sections A and B are done. Do A, then deploy, then B.
+>
+> **Repeat per environment.** A new Kit environment has a new Keycloak, so all of section B is done again. The Kit's `remove` deletes the `register-id` client, which also removes the flow override (B.4) and the `uin` mapper (B.5). If the Kit's `ensure_clients` added those two, they would survive.
+
 How it works, in one line: Keycloak sends the browser to the app's face page. The app checks the face and gives a one-time code that lasts 60 seconds. The browser posts the code to Keycloak. Keycloak checks the code with the app, server to server, using a shared secret. Then Keycloak logs that UIN in.
 
 ## A. Before the deploy (sandbox-kit, `scripts/diagnostics/app_register_id.py`)
@@ -36,7 +40,7 @@ docker run --rm -v register-id-m2:/root/.m2 -v "<repo>/keycloak/face-login:/src"
 
 The output is `keycloak/face-login/target/register-id-face-login.jar`, built for Keycloak 16.1.1 on Java 11.
 
-Copy the jar into the Kit Keycloak's providers or deployments folder, then restart Keycloak. **To verify on the Kit:** the folder path. The Kit image is `mosipid/mosip-artemis-keycloak`, not `quay.io/keycloak/keycloak`. The way to install is still open (a manual step after deploy is preferred).
+Copy the jar into the Kit Keycloak's providers or deployments folder, then restart Keycloak. **To verify on the Kit:** the folder path. The Kit's Keycloak image appears to be `mosipid/mosip-artemis-keycloak` (verify), not `quay.io/keycloak/keycloak`. The way to install is still open (a manual step after deploy is preferred).
 
 To check it is loaded: **Authentication → Flows → Add execution** lists **Register ID face login**.
 
@@ -46,10 +50,27 @@ The realm roles `officer` and `admin` must exist. Create any that are missing. N
 
 ### 3. Flow
 
-1. Copy the **browser** flow as `register id browser`.
-2. In it, add a sub-flow `register-id credentials` and make it **REQUIRED**. Move it above **Username Password Form** and set that form to **DISABLED**.
-3. In the sub-flow, add **Register ID face login** and **Username Password Form**, both **ALTERNATIVE**.
-4. Open the face login execution's config (alias `register-id face login`) and set:
+Copy the **browser** flow as `register id browser`. Then change it until it looks **exactly** like this. This is the working local flow (`level` 1 is inside the sub-flow above it):
+
+| Level | Execution | Requirement |
+|---|---|---|
+| 0 | **register-id credentials** (new sub-flow, at the top) | REQUIRED |
+| 1 | Register ID face login | ALTERNATIVE |
+| 1 | Username Password Form | ALTERNATIVE |
+| 0 | Cookie | ALTERNATIVE |
+| 0 | Kerberos | DISABLED |
+| 0 | Identity Provider Redirector | ALTERNATIVE |
+| 0 | register id browser forms | ALTERNATIVE |
+| 1 | Username Password Form | **DISABLED** |
+| 1 | register id browser Browser - Conditional OTP | CONDITIONAL |
+
+Steps in the console:
+1. Add the sub-flow `register-id credentials` and set it to REQUIRED.
+2. Use the up arrow until it is the first row.
+3. Inside it, add **Register ID face login** and **Username Password Form**, both ALTERNATIVE.
+4. In **register id browser forms**, set the old **Username Password Form** to DISABLED.
+
+Open the face login execution's config (alias `register-id face login`) and set:
 
 | Key | Value |
 |---|---|

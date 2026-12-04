@@ -32,7 +32,7 @@ This chart does not create clients, roles, or secrets. The Kit creates them in t
 
 **Login client.** This is the browser client, `keycloak.oidcClientId`. The flow is authorization code with PKCE (S256). Valid redirect URIs must include the citizen callback `https://register.<domain>/api/login/callback` and the staff callback `https://register.<domain>/api/desk/login/callback` (or set `KEYCLOAK_DESK_REDIRECT_URI`). Leave `KEYCLOAK_OIDC_CLIENT_SECRET` empty for a public PKCE client. A non-empty secret makes the token exchange send that secret.
 
-Desk officers and admins sign in through that same client, with ID number + face like citizens (on `dev-feat/face-login-kc16`). Their Keycloak username is their UIN. Realm roles must include `officer` or `admin`; the Keycloak admin console gives them. The app stores an HttpOnly desk session cookie after the callback. `REGISTER_ID_OPERATOR_TOKEN` remains for automation. `operatorRole` is `reader`, `officer`, or `admin`. `reader` can list and read. `officer` and `admin` match the desk roles in [access.md](access.md). An empty token denies the bearer path only.
+Desk officers and admins sign in through that same client, with ID number + face like citizens. Their Keycloak username is their UIN. Realm roles must include `officer` or `admin`; the Keycloak admin console gives them. The app stores an HttpOnly desk session cookie after the callback. `REGISTER_ID_OPERATOR_TOKEN` remains for automation. `operatorRole` is `reader`, `officer`, or `admin`. `reader` can list and read. `officer` and `admin` match the desk roles in [access.md](access.md). An empty token denies the bearer path only.
 
 ### Redis
 

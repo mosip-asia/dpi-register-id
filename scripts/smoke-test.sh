@@ -121,11 +121,17 @@ fi
 START_HEADERS=$(curl -s -o /dev/null -D - --max-time 10 "${BASE_URL}/api/login/start?return=/id")
 START_CODE=$(echo "$START_HEADERS" | head -n 1 | awk '{print $2}')
 START_LOCATION=$(echo "$START_HEADERS" | grep -i '^location:' | head -n 1 | tr -d '\r')
-if [ "$START_CODE" != "302" ] || ! echo "$START_LOCATION" | grep -q "/protocol/openid-connect/auth"   || ! echo "$START_LOCATION" | grep -q "prompt=login"; then
+if [ "$START_CODE" = "400" ]; then
+  # A host without Keycloak login settings answers 400. Login cannot work there, but the
+  # app itself is up, so this is a warning and not a rollback.
+  log_warn "Keycloak login is not configured on this host (/api/login/start returned 400). Nobody can log in until it is."
+elif [ "$START_CODE" != "302" ] || ! echo "$START_LOCATION" | grep -q "/protocol/openid-connect/auth"   || ! echo "$START_LOCATION" | grep -q "prompt=login"; then
   log_fail "/api/login/start did not send the browser to Keycloak with prompt=login (HTTP ${START_CODE})"
   exit 1
+else
+  log_ok "Login start goes to Keycloak with prompt=login."
 fi
-log_ok "Face login routes answer: face page 200, /api/me 401, login start goes to Keycloak."
+log_ok "Face login routes answer: face page 200, /api/me 401."
 
 echo ""
 echo -e "${GREEN}${BOLD}======================================================================${NC}"

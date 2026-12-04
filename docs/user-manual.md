@@ -117,9 +117,6 @@ You will see the **Citizen Identity Enrollment** panel:
 │                                      │  Email Address                          │
 │                                      │  [ somchai@dopa.gov.th                ] │
 │                                      │                                         │
-│                                      │  Keycloak Initial Password              │
-│                                      │  [ ••••••••••••••                     ] │
-│                                      │                                         │
 │   [📷 Open Webcam] [📁 Upload]       │  [ ✨ Enroll Face into IDRepo         ] │
 │   [⚡ Skip Blink]                     │                                         │
 └──────────────────────────────────────┴─────────────────────────────────────────┘
