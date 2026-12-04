@@ -20,7 +20,7 @@ from dotenv import dotenv_values
 
 app_env = dotenv_values(sys.argv[1])
 idrepo_env = dotenv_values(sys.argv[2])
-base = "http://localhost:8080"
+base = "http://localhost:8080/auth"
 realm = (app_env.get("KEYCLOAK_REALM") or "mosip").strip('"')
 
 admin = requests.post(

@@ -224,7 +224,7 @@ MSYS_NO_PATHCONV=1 docker exec register-id-postgres psql -U postgres -d mosip_id
 | 6 | my settings ignored | `application-default.properties` outranks extra files | every local setting passed as `-D` |
 | 7 | `MalformedURLException …8000mosip-cbeff.xsd` | missing trailing `/` | `mosip.kernel.xsdstorage-uri=http://config-files:8000/` |
 | 8 | health DOWN, password failed for `idrepouser` | no databases | step 4 |
-| 9 | `401 KER-ATH-401`, `Cannot obtain jwks …/auth/realms/mosip` | MOSIP expects `/auth`; local Keycloak 24 has none | issuer settings in `local.properties` |
+| 9 | `401 KER-ATH-401`, `Cannot obtain jwks …/auth/realms/mosip` | MOSIP expects `/auth`. Local Keycloak 16.1.1 serves under `/auth`, as on the Kit | issuer settings in `local.properties` |
 | 10 | `500 NullPointerException validateAudience` | token without `aud` | step 6 (audience mapper) |
 | 11 | `IDR-IDC-002 DateTimeParseException` | **register-id bug**: `requesttime` format | fixed in register-id |
 | 12 | `IDR-IDC-004 Self cached auth token is null` | IDRepo has no own client | step 6 (`mosip-idrepo-client`) |

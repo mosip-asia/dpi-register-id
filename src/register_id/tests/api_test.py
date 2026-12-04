@@ -413,7 +413,10 @@ def test_enroll_rejects_password_and_client_embedding():
     assert with_embedding.status_code == 422
 
 
-def test_api_credentials_issue_after_enroll():
+def test_api_credentials_issue_after_enroll(monkeypatch: pytest.MonkeyPatch):
+    # Nothing listens here, so the password is never stored in a developer's real Keycloak.
+    monkeypatch.setenv("KEYCLOAK_INTERNAL_URL", "http://127.0.0.1:9/auth")
+    monkeypatch.setenv("KEYCLOAK_URL", "http://127.0.0.1:9/auth")
     uin = "9876-5432-1400"
     password = "CitizenChosenPass9"
     image = _data_url(b"credential-portrait-bytes")

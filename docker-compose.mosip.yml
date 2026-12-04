@@ -54,34 +54,35 @@ services:
     restart: unless-stopped
 
   keycloak:
-    image: quay.io/keycloak/keycloak:24.0
+    # Same Keycloak as the Sandbox Kit: 16.1.1 on Java 11, served under /auth.
+    image: quay.io/keycloak/keycloak:16.1.1
     container_name: ${PROJECT_NAME}-keycloak
-    command: ["start-dev", "--http-port=8080", "--hostname-strict=false"]
     environment:
-      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN_USER}
-      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
-      KC_HEALTH_ENABLED: "true"
+      KEYCLOAK_USER: ${KEYCLOAK_ADMIN_USER}
+      KEYCLOAK_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
     ports:
       - "${KEYCLOAK_PORT}:8080"
     volumes:
-      # scripts/keycloak-face-login.sh copies the jar here. An empty directory starts Keycloak without the provider.
-      - ./keycloak/providers:/opt/keycloak/providers:ro
+      - keycloak_data:/opt/jboss/keycloak/standalone/data
+      # scripts/keycloak-face-login.sh copies the jar here. Keycloak 16 loads jars from
+      # /opt/jboss/keycloak/providers. An empty directory starts Keycloak without the provider.
+      - ./keycloak/providers:/opt/jboss/keycloak/providers:ro
     healthcheck:
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/auth/realms/master > /dev/null"]
       interval: 10s
       timeout: 5s
-      retries: 15
-      start_period: 15s
+      retries: 30
+      start_period: 30s
     restart: unless-stopped
 
   app:
     environment:
       MOSIP_IDREPO_BASE_URL: "http://idrepo:8080"
       MOSIP_IDGENERATOR_BASE_URL: "http://idrepo:8080"
-      KEYCLOAK_URL: "http://keycloak:8080"
-      # Browser host. This Keycloak 24 container has no /auth prefix.
-      KEYCLOAK_PUBLIC_URL: "http://localhost:8080"
-      KEYCLOAK_INTERNAL_URL: "http://keycloak:8080"
+      KEYCLOAK_URL: "http://keycloak:8080/auth"
+      # Browser host. Keycloak 16.1.1 serves under /auth, as on the Kit.
+      KEYCLOAK_PUBLIC_URL: "http://localhost:8080/auth"
+      KEYCLOAK_INTERNAL_URL: "http://keycloak:8080/auth"
       KEYCLOAK_REALM: ${KEYCLOAK_REALM}
     depends_on:
       idrepo:
@@ -91,3 +92,4 @@ services:
 
 volumes:
   postgres_data:
+  keycloak_data:
