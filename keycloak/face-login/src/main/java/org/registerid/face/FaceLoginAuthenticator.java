@@ -17,7 +17,6 @@ import org.keycloak.authentication.Authenticator;
 import org.keycloak.models.AuthenticatorConfigModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
-import org.keycloak.models.RoleModel;
 import org.keycloak.models.UserModel;
 
 /**
@@ -35,7 +34,7 @@ public final class FaceLoginAuthenticator implements Authenticator {
     @Override
     public void authenticate(AuthenticationFlowContext context) {
         String redirect = context.getAuthenticationSession().getRedirectUri();
-        if (!CitizenCallback.matches(redirect)) {
+        if (!AppCallback.matches(redirect)) {
             context.attempted();
             return;
         }
@@ -75,7 +74,8 @@ public final class FaceLoginAuthenticator implements Authenticator {
             return;
         }
         UserModel user = context.getSession().users().getUserByUsername(context.getRealm(), username);
-        if (user == null || !user.isEnabled() || !username.equals(uin.trim()) || staff(user)) {
+        // Officers and admins sign in the same way: they are citizens with a role.
+        if (user == null || !user.isEnabled() || !username.equals(uin.trim())) {
             deny(context);
             return;
         }
@@ -126,12 +126,6 @@ public final class FaceLoginAuthenticator implements Authenticator {
             return null;
         }
         return body.substring(open + 1, close);
-    }
-
-    private static boolean staff(UserModel user) {
-        return user.getRealmRoleMappingsStream()
-            .map(RoleModel::getName)
-            .anyMatch(name -> "officer".equals(name) || "admin".equals(name));
     }
 
     private static void deny(AuthenticationFlowContext context) {

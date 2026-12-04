@@ -133,7 +133,7 @@ def login_start(return_to: str = Query("/login", alias="return")):
 
 @router.get("/desk/login/start")
 def desk_login_start(return_to: str = "/staff"):
-    """Redirect staff to Keycloak. They sign in with username (email) and password there."""
+    """Redirect staff to Keycloak. They sign in with ID number + face, as citizens do."""
     try:
         authorization_url = begin_desk_authorization(return_to)
     except OidcError as exc:
@@ -210,7 +210,7 @@ async def redeem_login_code(request: Request):
     Server-to-server check of a face-login code.
 
     The attempt must be the one stored with the code. A wrong secret, a replay,
-    an expired code, and a staff user all get the same 401 body. The code is
+    an expired code, and an unknown or disabled user all get the same 401 body. The code is
     not written to the response or the log.
     """
     client_host = request.client.host if request.client else "unknown"

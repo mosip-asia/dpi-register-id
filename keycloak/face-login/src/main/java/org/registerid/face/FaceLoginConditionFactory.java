@@ -30,7 +30,7 @@ public final class FaceLoginConditionFactory implements ConditionalAuthenticator
 
     @Override
     public String getDisplayType() {
-        return "Condition - citizen login callback";
+        return "Condition - register-id login callback";
     }
 
     @Override
@@ -58,7 +58,7 @@ public final class FaceLoginConditionFactory implements ConditionalAuthenticator
 
     @Override
     public String getHelpText() {
-        return "Matches when the browser is returning to the citizen login callback. The desk callback stays on the password form.";
+        return "Matches when the browser is returning to a register-id login callback, citizen or staff.";
     }
 
     @Override

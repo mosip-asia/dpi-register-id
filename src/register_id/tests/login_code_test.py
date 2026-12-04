@@ -52,7 +52,7 @@ class ReadyKeycloak:
         return CitizenLoginLookup("ready", uin)
 
 
-class StaffKeycloak:
+class RejectedKeycloak:
     def citizen_login_username(self, uin: str) -> CitizenLoginLookup:
         return CitizenLoginLookup("rejected")
 
@@ -228,11 +228,11 @@ def test_redeem_rejects_a_missing_or_wrong_secret_and_a_staff_user(codes, monkey
     assert wrong.status_code == 401
     assert wrong.json() == missing.json()
 
-    monkeypatch.setattr("register_id.oidc_routes.get_keycloak_client", lambda: StaffKeycloak())
-    staff = _redeem(code, uin)
-    assert staff.status_code == 401
-    assert staff.json() == missing.json()
-    assert "username" not in staff.json()
+    monkeypatch.setattr("register_id.oidc_routes.get_keycloak_client", lambda: RejectedKeycloak())
+    rejected = _redeem(code, uin)
+    assert rejected.status_code == 401
+    assert rejected.json() == missing.json()
+    assert "username" not in rejected.json()
 
 
 def test_redeem_is_rate_limited(codes):

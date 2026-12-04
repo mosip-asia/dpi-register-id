@@ -6,7 +6,7 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 
-/** Selects the face authenticator only when this login returns to the citizen callback. */
+/** Selects the face authenticator when this login returns to a register-id callback (citizen or staff). */
 public final class FaceLoginCondition implements ConditionalAuthenticator {
     static final FaceLoginCondition SINGLETON = new FaceLoginCondition();
 
@@ -15,7 +15,7 @@ public final class FaceLoginCondition implements ConditionalAuthenticator {
         if (context == null || context.getAuthenticationSession() == null) {
             return false;
         }
-        return CitizenCallback.matches(context.getAuthenticationSession().getRedirectUri());
+        return AppCallback.matches(context.getAuthenticationSession().getRedirectUri());
     }
 
     @Override

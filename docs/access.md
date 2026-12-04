@@ -65,7 +65,7 @@ Reads omit face bytes, embeddings, and CBEFF.
 
 A citizen is not a staff role. Two separate proofs exist, and neither one can call a staff route.
 
-The UIN and face login below is isolated on `dev-feat/face-login`. It is not merged into `dev`. It is a large change: a Keycloak provider replaces only the citizen password. Desk and Admin on `dev` still use the password form.
+The UIN and face login below is on `dev-feat/face-login-kc16`. It is not merged into `dev`. A Keycloak 16.1.1 provider replaces the password for both register-id callbacks: citizens (`/api/login/callback`) and staff (`/api/desk/login/callback`). Officers and admins are citizens with a realm role; they sign in from Staff with ID number + face, and the desk session actor is their UIN. Other clients in the realm keep their own login. The root is the Keycloak admin console (realm `master`), which gives the first `admin` role.
 
 ### Keycloak login
 
@@ -77,9 +77,9 @@ The UIN and face login below is isolated on `dev-feat/face-login`. It is not mer
 | `POST /api/login/logout` | Anyone | Deletes that session and clears the cookie. |
 | `GET /api/login/face/target` | None | `{ ok: true }` when `return` is this realm's Keycloak login action on `KEYCLOAK_PUBLIC_URL`. Anything else is 400. |
 | `POST /api/login/face` | The caller supplies the UIN, a face sample, and the Keycloak attempt | Same comparison as `POST /api/authenticate`. `loginCode` is returned only when the face was compared and matched, the UIN is not locked, and login is not disabled. The code is not the activity grant. |
-| `POST /api/login/code/redeem` | Header `X-Register-Id-Face-Login` matching `FACE_LOGIN_REDEEM_SECRET` | Consumes that one-time code for that attempt and UIN. Success is `{ username }` for an enabled Keycloak user whose username is the UIN and who has neither realm role `officer` nor `admin`. A wrong secret, a replay, an expired code, and a staff user are the same 401. |
+| `POST /api/login/code/redeem` | Header `X-Register-Id-Face-Login` matching `FACE_LOGIN_REDEEM_SECRET` | Consumes that one-time code for that attempt and UIN. Success is `{ username }` for an enabled Keycloak user whose username is the UIN. Officers and admins are accepted too. A wrong secret, a replay, an expired code, and an unknown, disabled, or email-named user are the same 401. |
 
-That cookie does not authorize `/api/citizens`, `/api/me/activity`, the desk, or any other route. The login code does not either. A browser that accepts HTML is redirected from `GET /api/login/callback` to `/login` after the cookie is set.
+That cookie does not authorize `/api/citizens`, `/api/me/activity`, the desk, or any other route. The login code does not either. A browser that accepts HTML is redirected from `GET /api/login/callback` to `/id` or `/login` (the page the login started from) after the cookie is set. `GET /api/me` reads that cookie for the citizen's own record on My ID.
 
 ### Activity grant
 

@@ -54,7 +54,7 @@ public final class FaceLoginAuthenticatorFactory implements AuthenticatorFactory
 
     @Override
     public String getHelpText() {
-        return "Replaces the password with the register-id UIN and face check. Use it only on the citizen callback.";
+        return "Replaces the password with the register-id UIN and face check, for citizen and staff logins to register-id.";
     }
 
     @Override

@@ -176,7 +176,7 @@ def _ensure_credentials(base: str, realm: str, token: str) -> str:
         token,
         json={
             "alias": CREDENTIALS,
-            "description": "Citizen face login, or the staff password form.",
+            "description": "UIN + face login for register-id citizens and staff.",
             "provider": "basic-flow",
             "type": "basic-flow",
         },

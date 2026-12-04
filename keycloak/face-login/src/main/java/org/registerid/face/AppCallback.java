@@ -2,9 +2,13 @@ package org.registerid.face;
 
 import java.net.URI;
 
-/** True only for the citizen OIDC callback, never the desk callback. */
-public final class CitizenCallback {
-    private CitizenCallback() {}
+/**
+ * True for the register-id login callbacks: citizen (/api/login/callback) and
+ * staff (/api/desk/login/callback). Everyone signs in with UIN + face. Other
+ * clients in the realm keep their own login.
+ */
+public final class AppCallback {
+    private AppCallback() {}
 
     public static boolean matches(String redirectUri) {
         if (redirectUri == null || redirectUri.isBlank()) {
@@ -20,9 +24,6 @@ public final class CitizenCallback {
         if (path == null) {
             return false;
         }
-        if (path.contains("/api/desk/login/callback")) {
-            return false;
-        }
-        return path.endsWith("/api/login/callback");
+        return path.endsWith("/api/login/callback") || path.endsWith("/api/desk/login/callback");
     }
 }

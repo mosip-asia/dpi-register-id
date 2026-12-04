@@ -389,7 +389,7 @@ def test_service_account_token_uses_the_application_realm(monkeypatch, caplog):
     assert secret not in caplog.text
 
 
-def test_citizen_login_username_rejects_staff_and_disabled_users(monkeypatch):
+def test_face_login_accepts_staff_and_rejects_disabled_or_email_usernames(monkeypatch):
     def post(url, data=None, json=None, headers=None, timeout=None):
         if url.endswith("/protocol/openid-connect/token"):
             return FakeResponse(200, {"access_token": ADMIN_TOKEN})
@@ -399,28 +399,25 @@ def test_citizen_login_username_rejects_staff_and_disabled_users(monkeypatch):
         "citizen": user_record([UIN], username=UIN) | {"enabled": True},
         "officer": user_record([UIN], username=UIN, user_id="officer-1") | {"enabled": True},
         "disabled": user_record([UIN], username=UIN) | {"enabled": False},
-    }
-    roles = {
-        "user-1": [],
-        "officer-1": [{"name": "officer"}],
+        "email": user_record([UIN], username="officer1@example.com") | {"enabled": True},
     }
     current = "citizen"
 
     def get(url, params=None, headers=None, timeout=None):
         if url.endswith("/users"):
             return FakeResponse(200, [users[current]])
-        if url.endswith("/role-mappings/realm"):
-            user_id = url.split("/users/")[1].split("/")[0]
-            return FakeResponse(200, roles[user_id])
         raise AssertionError(url)
 
     monkeypatch.setattr(keycloak.requests, "post", post)
     monkeypatch.setattr(keycloak.requests, "get", get)
     bridge = make_client()
     assert bridge.citizen_login_username(UIN) == keycloak.CitizenLoginLookup("ready", UIN)
+    # Officers and admins are citizens with a role. They log in the same way.
     current = "officer"
-    assert bridge.citizen_login_username(UIN).status == "rejected"
+    assert bridge.citizen_login_username(UIN) == keycloak.CitizenLoginLookup("ready", UIN)
     current = "disabled"
+    assert bridge.citizen_login_username(UIN).status == "rejected"
+    current = "email"
     assert bridge.citizen_login_username(UIN).status == "rejected"
 
 

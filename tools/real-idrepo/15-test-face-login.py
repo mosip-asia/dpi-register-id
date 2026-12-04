@@ -7,6 +7,8 @@ face login bound by scripts/keycloak_face_login.py)
 2. Act as the browser opening My ID: Log in -> Keycloak -> face page -> face check -> post the code
    to Keycloak -> Keycloak redeems it at the app -> app callback -> back on /id -> /api/me.
 3. Log out and open My ID again: Keycloak must ask for the face again.
+4. Give the UIN officer, then admin, in Keycloak. Staff -> Log in -> face -> /staff, and the desk or
+   admin API answers. The roles are taken away at the end.
 Prints status lines only, never codes, cookies or secrets.
 """
 import random
@@ -123,4 +125,44 @@ r = b.post(f"{APP}/api/login/face", timeout=60, json={
     "uin": uin, "attempt": attempt, "probeDescriptor": other, "liveness": dict(SWEEP, challengeId=challenge)})
 step("a different face gets no code", r.status_code == 200 and not r.json().get("loginCode"),
      f"match={r.json().get('isFaceMatch')}")
+
+# 4. Staff are citizens with a role. They log in the same way, from the Staff page.
+def staff_login(role):
+    s = requests.Session()
+    r = s.get(f"{APP}/api/desk/login/start", params={"return_to": "/staff"}, allow_redirects=False, timeout=10)
+    r = s.get(r.headers["location"], allow_redirects=False, timeout=10, headers={"Accept": "text/html"})
+    face = r.headers.get("location", "")
+    step(f"{role}: Staff login goes to the face page", face.startswith(f"{APP}/login/face"), f"HTTP {r.status_code} -> {urlsplit(face).path}")
+    fq = parse_qs(urlsplit(face).query)
+    ch = s.post(f"{APP}/api/face/challenge", json={"purpose": "check"}, timeout=30).json()["challengeId"]
+    v = s.post(f"{APP}/api/login/face", timeout=60, json={
+        "uin": uin, "attempt": fq["attempt"][0], "probeDescriptor": near(), "liveness": dict(SWEEP, challengeId=ch)}).json()
+    r = s.post(fq["return"][0], data={"loginCode": v.get("loginCode") or "", "uin": uin}, allow_redirects=False, timeout=30,
+               headers={"Accept": "text/html"})
+    back = r.headers.get("location", "")
+    step(f"{role}: Keycloak accepts the face and returns to the staff callback", back.startswith(f"{APP}/api/desk/login/callback"),
+         f"HTTP {r.status_code} -> {urlsplit(back).path or r.text[:200]}")
+    r = s.get(back, allow_redirects=False, timeout=30, headers={"Accept": "text/html"})
+    step(f"{role}: lands on the Staff page", r.headers.get("location") == "/staff", f"-> {r.headers.get('location')}")
+    desk = s.get(f"{APP}/api/desk/session", timeout=10)
+    step(f"{role}: staff session has the role", desk.ok and desk.json().get("role") == role, f"HTTP {desk.status_code} {desk.text[:120]}")
+    return s
+
+
+mosip_roles = {r["name"]: r for r in requests.get(f"{KC}/admin/realms/mosip/roles", headers=H, timeout=10).json()}
+role_url = f"{KC}/admin/realms/mosip/users/{users[0]['id']}/role-mappings/realm"
+try:
+    requests.post(role_url, headers=H, json=[mosip_roles["officer"]], timeout=10)
+    officer = staff_login("officer")
+    r = officer.get(f"{APP}/api/citizens", timeout=30)
+    step("officer: desk list answers", r.status_code == 200, f"HTTP {r.status_code}")
+    r = officer.get(f"{APP}/api/checks", timeout=30)
+    step("officer: admin-only list is refused", r.status_code == 403, f"HTTP {r.status_code}")
+    requests.delete(role_url, headers=H, json=[mosip_roles["officer"]], timeout=10)
+    requests.post(role_url, headers=H, json=[mosip_roles["admin"]], timeout=10)
+    admin = staff_login("admin")
+    r = admin.get(f"{APP}/api/checks", timeout=30)
+    step("admin: admin list answers", r.status_code == 200, f"HTTP {r.status_code}")
+finally:
+    requests.delete(role_url, headers=H, json=[mosip_roles["officer"], mosip_roles["admin"]], timeout=10)
 print("DONE. Test UIN", uin)

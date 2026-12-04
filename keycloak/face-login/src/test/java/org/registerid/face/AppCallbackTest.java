@@ -7,20 +7,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
-class CitizenCallbackTest {
+class AppCallbackTest {
     @Test
     void citizenCallbackSelectsFaceLogin() {
-        assertTrue(CitizenCallback.matches("http://localhost:8000/api/login/callback"));
-        assertTrue(CitizenCallback.matches("https://register.example/api/login/callback?state=abc"));
+        assertTrue(AppCallback.matches("http://localhost:8000/api/login/callback"));
+        assertTrue(AppCallback.matches("https://register.example/api/login/callback?state=abc"));
     }
 
     @Test
-    void deskCallbackKeepsThePasswordForm() {
-        assertFalse(CitizenCallback.matches("http://localhost:8000/api/desk/login/callback"));
-        assertFalse(CitizenCallback.matches("https://register.example/api/desk/login/callback?notice=failed"));
-        assertFalse(CitizenCallback.matches(null));
-        assertFalse(CitizenCallback.matches(" "));
-        assertFalse(CitizenCallback.matches("http://localhost:8000/api/login/callback/extra"));
+    void staffCallbackSelectsFaceLoginToo() {
+        assertTrue(AppCallback.matches("http://localhost:8000/api/desk/login/callback"));
+        assertTrue(AppCallback.matches("https://register.example/api/desk/login/callback?notice=failed"));
+    }
+
+    @Test
+    void otherAddressesKeepTheirOwnLogin() {
+        assertFalse(AppCallback.matches(null));
+        assertFalse(AppCallback.matches(" "));
+        assertFalse(AppCallback.matches("http://localhost:8000/api/login/callback/extra"));
+        assertFalse(AppCallback.matches("https://admin.example/admin-ui/callback"));
     }
 
     @Test
