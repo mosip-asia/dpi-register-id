@@ -695,6 +695,16 @@ def test_desk_prefers_admin_when_both_roles_present():
     assert session.json()["role"] == "admin"
 
 
+def test_desk_names_staff_by_uin_even_when_they_have_an_email():
+    """The Admin page finds an admin's own row by UIN, so the UIN must win over the email."""
+    query = _desk_start_query()
+    claims = {"sub": "admin-sub", "uin": "4691579856", "email": "khin@example.org",
+              "preferred_username": "4691579856", "realm_access": {"roles": ["admin"]}}
+    _desk_callback(query, {"access_token": _jwt(claims), "id_token": _jwt(claims), "expires_in": 90})
+    session = client.get("/api/desk/session")
+    assert session.json() == {"role": "admin", "actor": "4691579856"}
+
+
 def test_citizen_login_asks_keycloak_for_a_fresh_login():
     assert _start_query()["prompt"] == "login"
 

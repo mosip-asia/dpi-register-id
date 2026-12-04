@@ -554,7 +554,14 @@ def _staff_claims(payload: dict[str, Any], *, return_to: str) -> tuple[str, str,
         subject = access_claims.get("sub")
     if not isinstance(subject, str) or not subject:
         raise DeskCallbackError("Sign-in could not be completed", return_to=return_to, notice="failed")
-    email = _staff_email(id_claims) or _staff_email(access_claims)
+    # Staff log in with ID number + face, so the UIN names them in the log and on the
+    # Admin page (it is how an admin's own row is found). Email is for older accounts.
+    email = (
+        _uin_claim(id_claims)
+        or _uin_claim(access_claims)
+        or _staff_email(id_claims)
+        or _staff_email(access_claims)
+    )
     if not email:
         raise DeskCallbackError(
             "Sign-in did not include an email or username",
