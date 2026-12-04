@@ -7,12 +7,12 @@
   <artifactId>register-id-face-login</artifactId>
   <version>1.0.0</version>
   <name>register-id face login</name>
-  <description>Keycloak authenticator that replaces the citizen password with a UIN and face check. It does not set realm roles and it does not call the admin API.</description>
+  <description>Keycloak authenticator that replaces the citizen password with a UIN and face check. Built for Keycloak 16.1.1 on Java 11, the version the Sandbox Kit runs. It does not set realm roles and it does not call the admin API.</description>
 
   <properties>
-    <maven.compiler.release>17</maven.compiler.release>
+    <maven.compiler.release>11</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <keycloak.version>24.0.5</keycloak.version>
+    <keycloak.version>16.1.1</keycloak.version>
   </properties>
 
   <dependencies>
@@ -32,6 +32,19 @@
       <groupId>org.keycloak</groupId>
       <artifactId>keycloak-services</artifactId>
       <version>${keycloak.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <!-- Keycloak 16 runs on WildFly with javax.ws.rs (JAX-RS 2.1) and RESTEasy 3. -->
+      <groupId>org.jboss.spec.javax.ws.rs</groupId>
+      <artifactId>jboss-jaxrs-api_2.1_spec</artifactId>
+      <version>2.0.1.Final</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.jboss.resteasy</groupId>
+      <artifactId>resteasy-jaxrs</artifactId>
+      <version>3.15.1.Final</version>
       <scope>provided</scope>
     </dependency>
     <dependency>

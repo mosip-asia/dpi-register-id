@@ -28,4 +28,11 @@ class CitizenCallbackTest {
         assertEquals("1234567890", FaceLoginAuthenticator.username("{\"username\":\"1234567890\"}"));
         assertNull(FaceLoginAuthenticator.username("{\"detail\":\"login code was not accepted\"}"));
     }
+
+    @Test
+    void redeemUsesTheInternalAddressWhenSet() {
+        assertEquals("http://app:8000", FaceLoginAuthenticator.redeemBase("http://app:8000", "http://localhost:8000"));
+        assertEquals("http://localhost:8000", FaceLoginAuthenticator.redeemBase("", "http://localhost:8000"));
+        assertEquals("http://localhost:8000", FaceLoginAuthenticator.redeemBase(null, "http://localhost:8000"));
+    }
 }

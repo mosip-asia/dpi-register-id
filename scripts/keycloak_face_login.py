@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bind the local Keycloak 24 browser flow to the face-login provider.
+"""Bind the local Keycloak 16.1.1 browser flow (under /auth) to the face-login provider.
 
 Local only. Refuses any Keycloak host that is not localhost. Does not print
 the redeem secret. The Sandbox Kit is unchanged until it agrees to load the jar.
@@ -36,7 +36,7 @@ def _load_env() -> None:
 
 
 def _public_base() -> str:
-    base = os.environ.get("KEYCLOAK_PUBLIC_URL", "http://localhost:8080").rstrip("/")
+    base = os.environ.get("KEYCLOAK_PUBLIC_URL", "http://localhost:8080/auth").rstrip("/")
     host = (urlsplit(base).hostname or "").casefold()
     if host not in {"localhost", "127.0.0.1"}:
         raise SystemExit("This script only talks to local Keycloak.")
@@ -133,7 +133,7 @@ def _raise_until(base: str, realm: str, token: str, execution_id: str, before_id
         )
 
 
-def _configure(base: str, realm: str, token: str, execution_id: str, app_base: str, secret: str) -> None:
+def _configure(base: str, realm: str, token: str, execution_id: str, app_base: str, app_internal: str, secret: str) -> None:
     execution = None
     for alias in (CREDENTIALS, FLOW):
         for row in _executions(base, realm, token, alias):
@@ -141,7 +141,10 @@ def _configure(base: str, realm: str, token: str, execution_id: str, app_base: s
                 execution = row
     if execution is None:
         raise SystemExit("Face login execution was not found.")
-    payload = {"alias": "register-id face login", "config": {"appBase": app_base, "redeemSecret": secret}}
+    payload = {
+        "alias": "register-id face login",
+        "config": {"appBase": app_base, "appInternalBase": app_internal, "redeemSecret": secret},
+    }
     config_id = execution.get("authenticationConfig")
     if config_id:
         _request(
@@ -265,7 +268,10 @@ def main() -> None:
     app_base = app_base.split("/api/login/callback")[0] or "http://localhost:8000"
     _ensure_flow(base, realm, token)
     execution_id = _ensure_credentials(base, realm, token)
-    _configure(base, realm, token, execution_id, app_base, secret)
+    # Keycloak redeems the code server to server. In compose, localhost inside the Keycloak
+    # container is Keycloak itself, so it calls the app by its service name.
+    app_internal = os.environ.get("FACE_LOGIN_APP_INTERNAL_URL", "http://app:8000").strip().rstrip("/")
+    _configure(base, realm, token, execution_id, app_base, app_internal, secret)
     _mapper(base, realm, token, client)
     fresh = _request("GET", f"{base}/admin/realms/{realm}/clients/{client['id']}", token).json()
     _bind(base, realm, token, fresh)

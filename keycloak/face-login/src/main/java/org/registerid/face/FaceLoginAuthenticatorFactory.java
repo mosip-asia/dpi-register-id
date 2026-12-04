@@ -63,9 +63,16 @@ public final class FaceLoginAuthenticatorFactory implements AuthenticatorFactory
             new ProviderConfigProperty(
                 "appBase",
                 "App base URL",
-                "Browser origin of register-id, with no path.",
+                "Browser origin of register-id, with no path. The face page opens here.",
                 ProviderConfigProperty.STRING_TYPE,
                 "http://localhost:8000"
+            ),
+            new ProviderConfigProperty(
+                "appInternalBase",
+                "App internal URL",
+                "Address Keycloak uses to redeem the code, with no path, for example http://app:8000 or the in-cluster service. Empty uses the App base URL.",
+                ProviderConfigProperty.STRING_TYPE,
+                null
             ),
             new ProviderConfigProperty(
                 "redeemSecret",

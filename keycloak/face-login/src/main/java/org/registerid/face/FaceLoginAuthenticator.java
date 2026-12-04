@@ -1,7 +1,5 @@
 package org.registerid.face;
 
-import jakarta.ws.rs.core.MultivaluedMap;
-import jakarta.ws.rs.core.Response;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -11,6 +9,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Base64;
+import javax.ws.rs.core.MultivaluedMap;
+import javax.ws.rs.core.Response;
 import org.keycloak.authentication.AuthenticationFlowContext;
 import org.keycloak.authentication.AuthenticationFlowError;
 import org.keycloak.authentication.Authenticator;
@@ -84,7 +84,7 @@ public final class FaceLoginAuthenticator implements Authenticator {
     }
 
     private static String redeem(AuthenticationFlowContext context, String code, String attempt, String uin) {
-        String appBase = config(context, "appBase");
+        String appBase = redeemBase(context);
         String secret = config(context, "redeemSecret");
         if (appBase.isBlank() || secret.isBlank()) {
             return null;
@@ -129,18 +129,23 @@ public final class FaceLoginAuthenticator implements Authenticator {
     }
 
     private static boolean staff(UserModel user) {
-        for (RoleModel role : user.getRealmRoleMappingsStream().toList()) {
-            String name = role.getName();
-            if ("officer".equals(name) || "admin".equals(name)) {
-                return true;
-            }
-        }
-        return false;
+        return user.getRealmRoleMappingsStream()
+            .map(RoleModel::getName)
+            .anyMatch(name -> "officer".equals(name) || "admin".equals(name));
     }
 
     private static void deny(AuthenticationFlowContext context) {
         Response page = context.form().setError("Face login was not accepted.").createErrorPage(Response.Status.UNAUTHORIZED);
         context.failureChallenge(AuthenticationFlowError.INVALID_CREDENTIALS, page);
+    }
+
+    /** Keycloak calls the app server to server. Inside a container, the browser origin is often not reachable. */
+    private static String redeemBase(AuthenticationFlowContext context) {
+        return redeemBase(config(context, "appInternalBase"), config(context, "appBase"));
+    }
+
+    static String redeemBase(String internal, String browser) {
+        return internal == null || internal.isBlank() ? browser : internal;
     }
 
     private static String config(AuthenticationFlowContext context, String name) {
