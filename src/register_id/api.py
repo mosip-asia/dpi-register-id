@@ -1429,15 +1429,18 @@ def _face_login_user(uin: str, req: EnrollRequest) -> bool:
     The ID is already stored, so a Keycloak failure does not fail the enrolment.
     It is logged and reported as loginReady false.
     """
-    result = get_keycloak_client().provision_citizen(
-        uin=uin,
-        full_name=req.fullName,
-        email=req.email or "",
-        password=None,
-    )
-    if result.ok or result.detail == "account already exists":
+    keycloak = get_keycloak_client()
+    # No email: the login is keyed on the UIN, and Keycloak refuses a second user
+    # with an email another citizen already used (a family can share one).
+    result = keycloak.provision_citizen(uin=uin, full_name=req.fullName, email="", password=None)
+    if result.ok:
         logger.info("Face login user ready for %s", uin)
         return True
+    if result.detail == "account already exists":
+        # A 409 can also mean a clash on another field. Ready only when the UIN user is really there.
+        ready = keycloak.citizen_login_username(uin).status == "ready"
+        logger.info("Face login user for %s already existed: %s", uin, "ready" if ready else "not usable")
+        return ready
     logger.warning("Face login user not made for %s: %s", uin, result.detail)
     return False
 

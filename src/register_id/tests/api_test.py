@@ -823,6 +823,32 @@ def test_api_enroll_makes_the_face_login_user_without_a_password(monkeypatch):
     assert len(made) == 1
     assert made[0]["uin"] == response.json()["uin"]
     assert made[0]["password"] is None
+    assert made[0]["email"] == ""
+
+
+def test_api_enroll_login_not_ready_when_keycloak_409_is_not_this_uin(monkeypatch):
+    from register_id.keycloak import CitizenLoginLookup, ProvisionResult
+
+    class ClashKeycloak:
+        def provision_citizen(self, **kwargs):
+            return ProvisionResult(False, False, "account already exists")
+
+        def citizen_login_username(self, uin):
+            return CitizenLoginLookup("rejected")
+
+    monkeypatch.setattr("register_id.api.get_keycloak_client", lambda: ClashKeycloak())
+    response = client.post(
+        "/api/enroll",
+        headers=enroll_headers(),
+        json={
+            "fullName": "Clash Citizen",
+            "email": "clash@citizen.asia",
+            "faceImage": _data_url(b"clash-portrait-bytes"),
+            "consent": _consent(),
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["loginReady"] is False
 
 
 def test_api_enroll_still_succeeds_when_keycloak_is_down():

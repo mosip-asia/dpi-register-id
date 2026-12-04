@@ -1,7 +1,7 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { activityToken } from "./api";
+import { activityToken, loginLogout } from "./api";
 import { StaffLiveBanner } from "./staffLive";
 import { flowHoldsCitizenData, identityIssued, useFlow } from "./flow";
 
@@ -176,7 +176,13 @@ export function ClearBrowser({
     if (confirming) confirmRef.current?.focus();
   }, [confirming]);
 
-  function clear() {
+  async function clear() {
+    // Also end the login, or the next person could open My ID with no face check.
+    try {
+      await loginLogout();
+    } catch {
+      // Clear the browser even when the server cannot be reached.
+    }
     reset();
     navigate({ to: "/", replace: true });
   }
@@ -186,7 +192,7 @@ export function ClearBrowser({
     <div className="actions" role="group" aria-label="Clear this browser">
       {confirming ? (
         <>
-          <button ref={confirmRef} type="button" className="primary clear-browser-action" onClick={clear}>
+          <button ref={confirmRef} type="button" className="primary clear-browser-action" onClick={() => void clear()}>
             Yes, clear this browser
           </button>
           <button type="button" className="quiet" onClick={() => setConfirming(false)}>
