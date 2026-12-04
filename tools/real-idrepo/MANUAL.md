@@ -300,11 +300,13 @@ because MinIO images are no longer on Docker Hub).
    whether a face is stored, and `MOCK IDRepo: … not found`.
 5. Stop the real one (`docker stop idrepo-real`) and try to enrol: the portal now **fails** (503). With the mock it would not.
    Start it again with `docker start idrepo-real` (≈ 2 min).
+6. Face login through Keycloak: `uv run python tools/real-idrepo/15-test-face-login.py .env`. It enrols a
+   test citizen, makes its Keycloak user by hand, and logs in with UIN + face. Every line must start with `OK`.
 
 ### What does not work yet on the real one
 
 Officer desk list, update (name/email/login flag) and delete-face use mock-only paths (FINDINGS bugs 6–8).
-Email is off locally. Citizen sign-in redirect is broken locally (`/auth` path, unrelated to IDRepo).
+Email is off locally.
 
 **Stop the real stack (frees ~3.4 GB)** – switch register-id back to the mock first:
 
