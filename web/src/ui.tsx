@@ -3,7 +3,7 @@ import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { activityToken } from "./api";
 import { StaffLiveBanner } from "./staffLive";
-import { flowHoldsCitizenData, identityIssued, useFlow } from "./flow";
+import { flowHoldsCitizenData, identityIssued, useFlow, type FlowState } from "./flow";
 
 const enrollSteps = [
   { name: "Start", to: "/" },
@@ -214,6 +214,16 @@ export function ClearBrowser({
   );
 }
 
+/** Issued card, then a face-match grant, then Prove. */
+function myIdPath(
+  flow: Pick<FlowState, "detailsLocked" | "enrolled" | "uin">,
+  grant: string | null,
+): "/id" | "/id/activity" | "/prove" {
+  if (identityIssued(flow)) return "/id";
+  if (grant) return "/id/activity";
+  return "/prove";
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const flow = useFlow();
@@ -224,7 +234,8 @@ export function Shell({ children }: { children: ReactNode }) {
     pathname === "/prove/verified" ||
     pathname === "/prove/unmatched" ||
     (pathname === "/prove/check" && flow.attemptsLeft === 0);
-  const showSharedBar = !staff && !dedicatedLeave && (flowHoldsCitizenData(flow) || Boolean(activityToken()));
+  const grant = activityToken();
+  const showSharedBar = !staff && !dedicatedLeave && (flowHoldsCitizenData(flow) || Boolean(grant));
 
   return (
     <>
@@ -242,7 +253,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
         <nav className="app-nav" aria-label="Portal">
           <Link to="/enroll/consent">Enroll</Link>
-          <Link to={identityIssued(flow) ? "/id" : "/prove"}>My ID</Link>
+          <Link to={myIdPath(flow, grant)}>My ID</Link>
           {staff ? null : <a href="/api/login/start">Log in</a>}
           <Link to="/staff" aria-current={staff ? "page" : undefined}>
             Staff
