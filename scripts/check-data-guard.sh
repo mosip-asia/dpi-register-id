@@ -10,7 +10,7 @@
 # Refused: spreadsheets (*.xlsx *.xlsm *.xlsb *.xls *.ods), Excel lock files (~$*), database
 # dumps (*.dump *.backup), SQL outside db/, CSV outside data/ or db/mapping/, a UTF-8 byte order mark,
 # CRLF line endings (except *.bat and *.cmd), and files over 512 KB (except uv.lock).
-# Images (*.png *.jpg *.jpeg *.gif *.webp) are binary: only the name and size rules apply.
+# Images (*.png *.jpg *.jpeg *.gif *.webp) and PDFs (*.pdf) are binary: only the name and size rules apply.
 #
 # Exit codes: 0 clean, 1 findings, 2 usage or environment error.
 set -euo pipefail
@@ -66,7 +66,7 @@ for f in "${files[@]}"; do
   esac
   content "$f" > "$copy"
   case "$f" in
-    *.png | *.jpg | *.jpeg | *.gif | *.webp) ;;
+    *.png | *.jpg | *.jpeg | *.gif | *.webp | *.pdf) ;;
     *)
       if [ "$(head -c 3 "$copy" | od -An -tx1 | tr -d ' \n')" = "efbbbf" ]; then
         report "$f" "UTF-8 byte order mark"
