@@ -316,8 +316,7 @@ class ReasonBody(BaseModel):
 class StaffCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(..., min_length=1, max_length=200)
-    email: str = Field(..., min_length=1, max_length=254)
+    uin: str = Field(..., min_length=1, max_length=32)
     role: Literal["officer", "admin"]
     reason: ReasonText
 

@@ -342,6 +342,144 @@ class KeycloakBridgeClient:
             return CitizenLoginLookup("rejected")
         return CitizenLoginLookup("ready", username)
 
+    def list_staff(self) -> list[dict[str, str]] | None:
+        """
+        Realm users with the officer or admin role, as {uin, name, role}.
+
+        Only users whose username is their UIN are listed: they are the ones who
+        can log in with ID number + face. The service account has manage-users
+        and view-users only, so each user's realm role mappings are read one by
+        one. None means Keycloak could not be asked.
+        """
+        realm_url = self._realm_url()
+        admin_token = self.get_admin_token() if realm_url else None
+        if not admin_token:
+            return None
+        headers = _auth_headers(admin_token)
+        staff: list[dict[str, str]] = []
+        first = 0
+        try:
+            while True:
+                res = _keycloak_call(
+                    "get",
+                    f"{realm_url}/users",
+                    idempotent=True,
+                    params={"first": first, "max": _USER_PAGE},
+                    headers=headers,
+                )
+                if res.status_code != 200:
+                    return None
+                page = res.json()
+                if not isinstance(page, list):
+                    return None
+                for user in page:
+                    if not isinstance(user, dict) or not _uin_login_user(user):
+                        continue
+                    names = self._realm_role_names(realm_url, user["id"], headers)
+                    if names is None:
+                        return None
+                    role = _staff_role(names)
+                    if role:
+                        staff.append({"uin": user["username"], "name": _display_name(user), "role": role})
+                if len(page) < _USER_PAGE:
+                    break
+                first += _USER_PAGE
+        except (requests.RequestException, ValueError):
+            logger.error("Keycloak staff list request failed")
+            return None
+        staff.sort(key=lambda row: (row["role"] != "admin", row["name"].casefold(), row["uin"]))
+        return staff
+
+    def set_staff_role(self, uin: str, role: str | None) -> str:
+        """
+        Give this UIN exactly one staff role, or none when role is None.
+
+        Returns "ok", "no-login" (no enabled realm user with username = UIN), or
+        "unavailable". The other staff role is removed, so a user never holds both.
+        """
+        if role not in (None, *STAFF_ROLES):
+            raise ValueError("role must be officer, admin or None")
+        realm_url = self._realm_url()
+        admin_token = self.get_admin_token() if realm_url else None
+        if not admin_token:
+            return "unavailable"
+        headers = _auth_headers(admin_token)
+        try:
+            res = _keycloak_call(
+                "get",
+                f"{realm_url}/users",
+                idempotent=True,
+                params={"username": uin, "exact": "true"},
+                headers=headers,
+            )
+            if res.status_code != 200:
+                return "unavailable"
+            user = _exact_user(res.json(), uin)
+            if user is None or not _uin_login_user(user) or user.get("enabled") is not True:
+                return "no-login"
+            mappings = f"{realm_url}/users/{user['id']}/role-mappings/realm"
+            held = _keycloak_call("get", mappings, idempotent=True, headers=headers)
+            available = _keycloak_call("get", f"{mappings}/available", idempotent=True, headers=headers)
+            if held.status_code != 200 or available.status_code != 200:
+                return "unavailable"
+            held_roles = {r["name"]: r for r in held.json() if isinstance(r, dict) and r.get("name")}
+            free_roles = {r["name"]: r for r in available.json() if isinstance(r, dict) and r.get("name")}
+            remove = [held_roles[name] for name in STAFF_ROLES if name in held_roles and name != role]
+            if remove:
+                gone = _keycloak_call("delete", mappings, headers=headers, json=remove)
+                if gone.status_code not in (200, 204):
+                    return "unavailable"
+            if role and role not in held_roles:
+                if role not in free_roles:
+                    logger.error("Keycloak realm has no %s role to give", role)
+                    return "unavailable"
+                added = _keycloak_call("post", mappings, headers=headers, json=[free_roles[role]])
+                if added.status_code not in (200, 204):
+                    return "unavailable"
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            logger.error("Keycloak staff role request failed")
+            return "unavailable"
+        return "ok"
+
+    def _realm_url(self) -> str:
+        if not self.base_url or not self.realm:
+            return ""
+        return f"{self.base_url}/admin/realms/{self.realm}"
+
+    def _realm_role_names(self, realm_url: str, user_id: str, headers: dict[str, str]) -> set[str] | None:
+        res = _keycloak_call(
+            "get", f"{realm_url}/users/{user_id}/role-mappings/realm", idempotent=True, headers=headers
+        )
+        if res.status_code != 200:
+            return None
+        body = res.json()
+        if not isinstance(body, list):
+            return None
+        return {str(r.get("name")) for r in body if isinstance(r, dict)}
+
+
+STAFF_ROLES = ("officer", "admin")
+_USER_PAGE = 100
+
+
+def _uin_login_user(user: dict[str, Any]) -> bool:
+    """A user who logs in with ID number + face: username is the UIN and the uin attribute matches."""
+    username = user.get("username")
+    return bool(user.get("id")) and isinstance(username, str) and bool(username) and _uin_state(user, username) == "match"
+
+
+def _staff_role(names: set[str]) -> str:
+    if "admin" in names:
+        return "admin"
+    if "officer" in names:
+        return "officer"
+    return ""
+
+
+def _display_name(user: dict[str, Any]) -> str:
+    parts = [str(user.get("firstName") or "").strip(), str(user.get("lastName") or "").strip()]
+    return " ".join(part for part in parts if part)
+
 
 def _auth_headers(token: str) -> dict[str, str]:
     return {

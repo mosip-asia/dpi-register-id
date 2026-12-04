@@ -11,7 +11,7 @@ Staff and operator routes accept any one of these. The first match wins.
 | Caller | How they prove it | Role | Actor written to the audit log |
 |---|---|---|---|
 | Desk session | HttpOnly cookie set by `GET /api/desk/login/callback` | Keycloak realm role `officer` or `admin`. If both are present, the session is `admin`. | The Keycloak email, or `preferred_username` when email is absent |
-| Staff bearer | `Authorization: Bearer` matching a token returned once by `POST /api/staff` | The directory role, `officer` or `admin` | The member email |
+| Staff bearer (old) | `Authorization: Bearer` matching a token in the old Redis staff directory. The page no longer issues these; removal is a Phase 8 cleanup. | The directory role, `officer` or `admin` | The member email |
 | Operator token | `Authorization: Bearer` matching `REGISTER_ID_OPERATOR_TOKEN` | `REGISTER_ID_OPERATOR_ROLE`: `reader`, `officer`, or `admin` | The role name itself |
 
 A missing or unknown bearer, and a desk cookie that does not resolve, is 401. A known caller whose role is outside the route's set is 403. An empty `REGISTER_ID_OPERATOR_TOKEN` denies the bearer path. The role name is lowercased. `reader` cannot be stored in the staff directory and cannot sign in through the desk callback.
@@ -24,7 +24,7 @@ A Keycloak realm role named `citizen` does not open the desk. The callback rejec
 
 **`officer`** can do desk work: everything a reader can do, plus correct a record, turn login on or off, lock or unlock a UIN, and work the report queue.
 
-**`admin`** can do everything an officer can do, plus remove a saved face, list every identity check, and manage the staff directory.
+**`admin`** can do everything an officer can do, plus remove a saved face, list every identity check, and give or take the `officer` and `admin` Keycloak roles by ID number.
 
 The portal follows the same split. `/staff` is the single sign-in. After the session is known, an officer continues to `/desk` and an admin continues to `/admin`. `/desk` is open to `officer` and `admin`. Correct and lock controls need `officer` or `admin`. Removing a face, and the whole `/admin` page, need `admin`.
 
@@ -56,10 +56,10 @@ Reads omit face bytes, embeddings, and CBEFF.
 | `POST /api/reports/{check_id}/checked` | officer, admin | Record a review note. Body includes `reason`. |
 | `POST /api/citizens/{uin}/delete-face` | admin | Remove the saved face. Body includes `reason`. |
 | `GET /api/checks` | admin | Authenticate events for every citizen. `limit` is 1 to 500, default 100. |
-| `GET /api/staff` | admin | Directory members. Tokens and hashes are not returned. |
-| `POST /api/staff` | admin | Add an `officer` or `admin`. The bearer token is in this response only. Body includes `reason`. |
-| `DELETE /api/staff/{member_id}` | admin | Remove a member. Body includes `reason`. |
-| `POST /api/staff/{member_id}/role` | admin | Set the directory role to `officer` or `admin`. Body includes `reason`. |
+| `GET /api/staff` | admin | Keycloak users whose username is their UIN and who hold `officer` or `admin`: `uin`, `name`, `role`. 503 when Keycloak cannot be asked. |
+| `POST /api/staff` | admin | Body `uin`, `role`, `reason`. Gives that realm role and removes the other. 404 when the UIN has no enabled login user. 409 for your own UIN. |
+| `POST /api/staff/{uin}/role` | admin | Switch between `officer` and `admin`. Body includes `reason`. 409 for your own UIN. |
+| `DELETE /api/staff/{uin}` | admin | Take both roles away; the person stays a citizen. Body includes `reason`. 409 for your own UIN. |
 
 ## Citizen
 
@@ -125,3 +125,5 @@ These do not check a role. Enrolment and password setup still require a single-u
 | `POST /api/desk/logout` | Optional `return_to` of `/staff`, `/desk`, or `/admin` | Deletes the desk session, clears the desk cookie, and returns a Keycloak logout URL. Keycloak sends the browser back to the desk login callback, which is already registered on the client. The portal returns to `/staff`. |
 
 `GET /`, `GET /lab`, `GET /example/{id}`, and the portal paths serve HTML. They do not read or change an identity.
+
+The app's Keycloak service account (`manage-users`, `view-users`) gives and takes these roles. It cannot read `/roles/{name}/users`, so `GET /api/staff` reads each login user's realm role mappings. A role change reaches the person's staff session at their next login: the desk session keeps the role it was given at login until it ends.

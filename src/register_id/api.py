@@ -78,7 +78,6 @@ from register_id.idrepo_client import IDRepoClient
 from register_id.keycloak import get_keycloak_client
 from register_id.login_code import issue_code
 from register_id.oidc import DESK_SESSION_COOKIE_NAME
-from register_id import staff as staff_directory
 from register_id.liveness import create_liveness_challenge, evaluate_liveness
 from register_id.models import (
     AuthRequest,
@@ -881,90 +880,78 @@ def list_all_checks(
     return _authenticate_rows()[-limit:]
 
 
+_STAFF_KEYCLOAK_DOWN = "Keycloak could not be reached. Try again."
+_STAFF_NO_LOGIN = "This ID has no login yet. The person must register first."
+_STAFF_OWN_ROLE = "You cannot change your own role. Ask another admin."
+
+
+def _staff_uin(uin: str) -> str:
+    cleaned = uin.strip()
+    if not cleaned.isdigit() or not 6 <= len(cleaned) <= 32:
+        raise HTTPException(status_code=422, detail="Type the ID number (digits only).")
+    return cleaned
+
+
+def _set_staff_role(actor: str, uin: str, role: str | None, reason: str, action: str, request: Request) -> None:
+    """Give or take a Keycloak realm role. Every try is written to the permanent log."""
+    event = "role_changed"
+    if uin == actor:
+        _mutation(actor, uin, "failure", "own role", action, reason, event_name=event, request=request)
+        raise HTTPException(status_code=409, detail=_STAFF_OWN_ROLE)
+    status = get_keycloak_client().set_staff_role(uin, role)
+    if status == "no-login":
+        _mutation(actor, uin, "failure", "no login user", action, reason, event_name=event, request=request)
+        raise HTTPException(status_code=404, detail=_STAFF_NO_LOGIN)
+    if status != "ok":
+        _mutation(actor, uin, "failure", "keycloak unavailable", action, reason, event_name=event, request=request)
+        raise HTTPException(status_code=503, detail=_STAFF_KEYCLOAK_DOWN)
+    _mutation(actor, uin, "success", f"role {role or 'none'}", action, reason, event_name=event, request=request)
+
+
 @router.get("/staff")
-def list_staff(request: Request,
-    authorization: str | None = Header(default=None)):
+def list_staff(request: Request, authorization: str | None = Header(default=None)):
+    """Officers and admins: Keycloak users (username = UIN) with that realm role."""
     _require_operator(authorization, ADMIN_ROLES, request)
-    return staff_directory.list_members()
+    staff = get_keycloak_client().list_staff()
+    if staff is None:
+        raise HTTPException(status_code=503, detail=_STAFF_KEYCLOAK_DOWN)
+    return staff
 
 
 @router.post("/staff")
-def create_staff(
-    body: StaffCreate,
-    request: Request,
-    authorization: str | None = Header(default=None),
-):
+def give_staff_role(body: StaffCreate, request: Request, authorization: str | None = Header(default=None)):
+    """Give an ID number the officer or admin role in Keycloak."""
     actor = _require_operator(authorization, ADMIN_ROLES, request)
-    try:
-        member = staff_directory.add_member(body.name, body.email, body.role)
-    except ValueError as exc:
-        _mutation(actor, "staff", "failure", str(exc)[:240], "add_staff", body.reason)
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    _mutation(actor, "staff", "success", f"member {member['id']}", "add_staff", body.reason)
-    return member
+    uin = _staff_uin(body.uin)
+    _set_staff_role(actor, uin, body.role, body.reason, "set_role", request)
+    return {"uin": uin, "role": body.role}
 
 
-@router.delete("/staff/{member_id}")
-def delete_staff(
-    member_id: str,
-    body: ReasonBody,
-    request: Request,
-    authorization: str | None = Header(default=None),
-):
-    actor = _require_operator(authorization, ADMIN_ROLES, request)
-    removed = staff_directory.remove_member(member_id)
-    if not removed:
-        _mutation(actor, "staff", "failure", f"member {member_id} was not removed", "remove_staff", body.reason)
-        raise HTTPException(status_code=404, detail=f"Staff member '{member_id}' was not found.")
-    _mutation(actor, "staff", "success", f"member {member_id}", "remove_staff", body.reason)
-    return {"id": member_id, "removed": True}
-
-
-@router.post("/staff/{member_id}/role")
+@router.post("/staff/{uin}/role")
 def change_staff_role(
-    member_id: str,
+    uin: str,
     body: StaffRoleUpdate,
     request: Request,
     authorization: str | None = Header(default=None),
 ):
     actor = _require_operator(authorization, ADMIN_ROLES, request)
-    try:
-        member = staff_directory.set_role(member_id, body.role)
-    except ValueError as exc:
-        _mutation(
-            actor,
-            "staff",
-            "failure",
-            str(exc)[:240],
-            "set_role",
-            body.reason,
-            event_name="role_changed",
-            request=request,
-        )
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if member is None:
-        _mutation(
-            actor,
-            "staff",
-            "failure",
-            f"member {member_id} role was not changed",
-            "set_role",
-            body.reason,
-            event_name="role_changed",
-            request=request,
-        )
-        raise HTTPException(status_code=404, detail=f"Staff member '{member_id}' was not found.")
-    _mutation(
-        actor,
-        "staff",
-        "success",
-        f"member {member_id} role {member['role']}",
-        "set_role",
-        body.reason,
-        event_name="role_changed",
-        request=request,
-    )
-    return member
+    uin = _staff_uin(uin)
+    _set_staff_role(actor, uin, body.role, body.reason, "set_role", request)
+    return {"uin": uin, "role": body.role}
+
+
+@router.delete("/staff/{uin}")
+def remove_staff_role(
+    uin: str,
+    body: ReasonBody,
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    """Take away officer and admin. The person stays a citizen."""
+    actor = _require_operator(authorization, ADMIN_ROLES, request)
+    uin = _staff_uin(uin)
+    _set_staff_role(actor, uin, None, body.reason, "remove_staff", request)
+    return {"uin": uin, "removed": True}
 
 
 @router.get("/desk/session")

@@ -438,14 +438,12 @@ export type LockState = {
   locked: boolean;
 };
 
+/** An officer or admin: a Keycloak user whose username is their ID number. */
 export type StaffMember = {
-  id: string;
+  uin: string;
   name: string;
-  email: string;
   role: string;
 };
-
-export type StaffCreated = StaffMember & { token?: string };
 
 export type ActivityReport = {
   uin?: string;
@@ -605,12 +603,11 @@ function readReportAction(checkId: string, body: unknown): ReportAction {
 function readStaff(value: unknown): StaffMember | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
-  const id = readText(row.id) ?? (typeof row.id === "number" ? String(row.id) : null);
-  if (!id) return null;
+  const uin = readText(row.uin);
+  if (!uin) return null;
   return {
-    id,
+    uin,
     name: readText(row.name) ?? "",
-    email: readText(row.email) ?? "",
     role: readText(row.role) ?? "",
   };
 }
@@ -728,33 +725,30 @@ export async function listStaff(token?: string | null) {
   return readRows(body).map(readStaff).filter((row): row is StaffMember => row !== null);
 }
 
-export async function addStaff(
-  input: { name: string; email: string; role: "officer" | "admin"; reason: string },
+/** Give an ID number the officer or admin role in Keycloak. */
+export function giveStaffRole(
+  input: { uin: string; role: "officer" | "admin"; reason: string },
   token?: string | null,
 ) {
-  const body = await postJson<unknown>("/api/staff", input, deskAuth(token));
-  const member = readStaff(body);
-  const issued =
-    body && typeof body === "object" ? readText((body as { token?: unknown }).token) : null;
-  if (!member) throw new ApiError(502, "The staff record was not returned.");
-  return issued ? { ...member, token: issued } : member;
+  return postJson<unknown>("/api/staff", input, deskAuth(token));
 }
 
-export function removeStaff(id: string, reason: string, token?: string | null) {
+/** Take away officer and admin. The person stays a citizen. */
+export function removeStaff(uin: string, reason: string, token?: string | null) {
   return requestJson<unknown>(
     "DELETE",
-    `/api/staff/${encodeURIComponent(id)}`,
+    `/api/staff/${encodeURIComponent(uin)}`,
     { reason },
     deskAuth(token),
   );
 }
 
 export function setStaffRole(
-  id: string,
+  uin: string,
   input: { role: "officer" | "admin"; reason: string },
   token?: string | null,
 ) {
-  return postJson<unknown>(`/api/staff/${encodeURIComponent(id)}/role`, input, deskAuth(token));
+  return postJson<unknown>(`/api/staff/${encodeURIComponent(uin)}/role`, input, deskAuth(token));
 }
 
 export async function listChecks(token?: string | null) {

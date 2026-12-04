@@ -9,6 +9,8 @@ face login bound by scripts/keycloak_face_login.py)
 3. Log out and open My ID again: Keycloak must ask for the face again.
 4. Give the UIN officer, then admin, in Keycloak. Staff -> Log in -> face -> /staff, and the desk or
    admin API answers. The roles are taken away at the end.
+5. As that admin, give a second citizen officer, switch it to admin, and remove it through /api/staff.
+   The admin cannot change their own role, and an ID with no login is refused.
 Prints status lines only, never codes, cookies or secrets.
 """
 import random
@@ -149,6 +151,31 @@ def staff_login(role):
     return s
 
 
+def enrol_second():
+    """A second citizen, to receive a role from the Admin page."""
+    global other_id
+    t = api.post(f"{APP}/api/enroll/ticket", timeout=30).json()["ticket"]
+    ch = api.post(f"{APP}/api/face/challenge", json={"purpose": "enroll"}, timeout=30).json()["challengeId"]
+    n = rng.randint(1000, 9999)
+    res = api.post(f"{APP}/api/enroll", headers={"x-enroll-ticket": t}, timeout=120, json={
+        "fullName": f"Second Officer {n}", "email": f"second{n}@example.org",
+        "gender": "Male", "dateOfBirth": "1990-01-01", "phone": "9876543210",
+        "addressLine1": "Line 1", "addressLine2": "Line 2", "addressLine3": "Line 3",
+        "region": "Region", "province": "Province", "city": "City", "zone": "Zone", "postalCode": "10200",
+        "referenceIdentityNumber": f"{rng.randint(10**9, 10**10 - 1)}",
+        "faceImage": JPEG, "faceDescriptors": [[rng.uniform(-0.2, 0.2) for _ in range(128)]] * 3,
+        "liveness": dict(SWEEP, challengeId=ch),
+        "consent": {"accepted": True, "purpose": "Create a citizen ID and store the face image for this registration",
+                    "acceptedAt": time.time(), "language": "eng"}})
+    step("enrol a second citizen", res.status_code == 200 and res.json().get("loginReady") is True, f"HTTP {res.status_code}")
+    second = res.json()["uin"]
+    found = requests.get(f"{KC}/admin/realms/mosip/users", headers=H, timeout=10, params={"username": second, "exact": "true"}).json()
+    other_id = found[0]["id"]
+    print("    second UIN:", second)
+    return second
+
+
+other_id = None
 mosip_roles = {r["name"]: r for r in requests.get(f"{KC}/admin/realms/mosip/roles", headers=H, timeout=10).json()}
 role_url = f"{KC}/admin/realms/mosip/users/{users[0]['id']}/role-mappings/realm"
 try:
@@ -163,6 +190,28 @@ try:
     admin = staff_login("admin")
     r = admin.get(f"{APP}/api/checks", timeout=30)
     step("admin: admin list answers", r.status_code == 200, f"HTTP {r.status_code}")
+
+    # 5. The Admin page gives and takes roles by ID number, through the app's own Keycloak account.
+    other_uin = enrol_second()
+    why = {"reason": "Desk officer for the step 15 check"}
+    r = admin.post(f"{APP}/api/staff", json={"uin": other_uin, "role": "officer", **why}, timeout=30)
+    step("admin gives a second ID the officer role", r.status_code == 200, f"HTTP {r.status_code} {r.text[:160]}")
+    listed = {row["uin"]: row["role"] for row in admin.get(f"{APP}/api/staff", timeout=60).json()}
+    step("the staff list shows both", listed.get(other_uin) == "officer" and listed.get(uin) == "admin", f"{len(listed)} staff")
+    r = admin.post(f"{APP}/api/staff/{other_uin}/role", json={"role": "admin", **why}, timeout=30)
+    held = {x["name"] for x in requests.get(f"{KC}/admin/realms/mosip/users/{other_id}/role-mappings/realm", headers=H, timeout=10).json()}
+    step("Save role switches officer to admin in Keycloak", r.status_code == 200 and "admin" in held and "officer" not in held,
+         f"HTTP {r.status_code} roles={sorted(held & {'officer', 'admin'})}")
+    r = admin.request("DELETE", f"{APP}/api/staff/{other_uin}", json=why, timeout=30)
+    held = {x["name"] for x in requests.get(f"{KC}/admin/realms/mosip/users/{other_id}/role-mappings/realm", headers=H, timeout=10).json()}
+    step("Remove takes both roles away", r.status_code == 200 and not held & {"officer", "admin"}, f"HTTP {r.status_code}")
+    r = admin.request("DELETE", f"{APP}/api/staff/{uin}", json=why, timeout=30)
+    step("an admin cannot remove their own role", r.status_code == 409, f"HTTP {r.status_code}")
+    r = admin.post(f"{APP}/api/staff", json={"uin": "1000000001", "role": "officer", **why}, timeout=30)
+    step("an ID with no login is refused", r.status_code == 404, f"HTTP {r.status_code}")
 finally:
     requests.delete(role_url, headers=H, json=[mosip_roles["officer"], mosip_roles["admin"]], timeout=10)
+    if other_id:
+        requests.delete(f"{KC}/admin/realms/mosip/users/{other_id}/role-mappings/realm", headers=H,
+                        json=[mosip_roles["officer"], mosip_roles["admin"]], timeout=10)
 print("DONE. Test UIN", uin)
