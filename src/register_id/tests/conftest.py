@@ -33,6 +33,18 @@ def _local_idrepo_mock(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_real_keycloak(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Enrol makes a Keycloak user. Point the shared client at no Keycloak, as in CI,
+    so a test never writes to a developer's running Keycloak. The URL is read when
+    the module loads, so an env change alone would not do this.
+    """
+    from register_id import keycloak as keycloak_module
+
+    monkeypatch.setattr(keycloak_module, "_keycloak_client", keycloak_module.KeycloakBridgeClient(base_url=""))
+
+
+@pytest.fixture(autouse=True)
 def _isolated_log_dir(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep audit, staff, lock, and grant files out of the repo logs directory."""
     monkeypatch.setenv("LOG_DIR", str(tmp_path / "logs"))

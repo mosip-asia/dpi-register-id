@@ -60,3 +60,31 @@ def test_filled_optional_address_lines_are_kept():
     identity = _base(address_line2="Floor 2", address_line3="Room 3")
     assert identity["addressLine2"] == [{"language": "eng", "value": "Floor 2"}]
     assert identity["addressLine3"] == [{"language": "eng", "value": "Room 3"}]
+
+
+def test_read_identity_gives_plain_text_back():
+    from register_id.identity_schema import read_identity
+
+    stored = build_identity(
+        uin="4691579856",
+        full_name="Ada Lovelace",
+        date_of_birth="1994-04-04",
+        gender="Female",
+        email="ada@example.org",
+        phone="9876543210",
+        address_line1="Line 1",
+        region="Region",
+        province="Province",
+        city="City",
+        zone="Zone",
+        postal_code="10200",
+    )
+    details = read_identity(stored)
+    assert details["UIN"] == "4691579856"
+    assert details["fullName"] == "Ada Lovelace"
+    assert details["gender"] == "Female"
+    assert details["city"] == "City"
+    assert details["postalCode"] == "10200"
+    assert details["dateOfBirth"] == "1994/04/04"
+    assert "IDSchemaVersion" not in details
+    assert "addressLine2" not in details

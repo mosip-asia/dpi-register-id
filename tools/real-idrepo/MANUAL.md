@@ -301,7 +301,8 @@ because MinIO images are no longer on Docker Hub).
 5. Stop the real one (`docker stop idrepo-real`) and try to enrol: the portal now **fails** (503). With the mock it would not.
    Start it again with `docker start idrepo-real` (≈ 2 min).
 6. Face login through Keycloak: `uv run python tools/real-idrepo/15-test-face-login.py .env`. It enrols a
-   test citizen, makes its Keycloak user by hand, and logs in with UIN + face. Every line must start with `OK`.
+   test citizen (enrol makes its Keycloak user), opens My ID with UIN + face, logs out, and checks the face
+   is asked again. Every line must start with `OK`.
 
 ### What does not work yet on the real one
 

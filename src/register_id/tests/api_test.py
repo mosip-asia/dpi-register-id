@@ -413,12 +413,8 @@ def test_enroll_rejects_password_and_client_embedding():
     assert with_embedding.status_code == 422
 
 
-def test_api_credentials_issue_after_enroll(monkeypatch: pytest.MonkeyPatch):
-    # No Keycloak address, as in CI, so the password is never stored in a developer's real Keycloak.
-    # The URL is read when the module loads, so replace the shared client, not the env.
-    from register_id import keycloak as keycloak_module
-
-    monkeypatch.setattr(keycloak_module, "_keycloak_client", keycloak_module.KeycloakBridgeClient(base_url=""))
+def test_api_credentials_issue_after_enroll():
+    # conftest points the shared Keycloak client at no Keycloak, as in CI.
     uin = "9876-5432-1400"
     password = "CitizenChosenPass9"
     image = _data_url(b"credential-portrait-bytes")
@@ -799,3 +795,47 @@ def test_enroll_refuses_values_the_mosip_identity_schema_rejects():
     ok = EnrollRequest.model_validate({**base, "phone": "0812345678", "referenceIdentityNumber": "1234567890",
                                        "postalCode": "10200"})
     assert ok.phone == "0812345678"
+
+
+def test_api_enroll_makes_the_face_login_user_without_a_password(monkeypatch):
+    made: list[dict] = []
+
+    class FakeKeycloak:
+        def provision_citizen(self, **kwargs):
+            made.append(kwargs)
+            from register_id.keycloak import ProvisionResult
+
+            return ProvisionResult(True, True, "created")
+
+    monkeypatch.setattr("register_id.api.get_keycloak_client", lambda: FakeKeycloak())
+    response = client.post(
+        "/api/enroll",
+        headers=enroll_headers(),
+        json={
+            "fullName": "Face Login Citizen",
+            "email": "face.login@citizen.asia",
+            "faceImage": _data_url(b"face-login-portrait-bytes"),
+            "consent": _consent(),
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["loginReady"] is True
+    assert len(made) == 1
+    assert made[0]["uin"] == response.json()["uin"]
+    assert made[0]["password"] is None
+
+
+def test_api_enroll_still_succeeds_when_keycloak_is_down():
+    # conftest points the shared Keycloak client at no Keycloak.
+    response = client.post(
+        "/api/enroll",
+        headers=enroll_headers(),
+        json={
+            "fullName": "No Keycloak Citizen",
+            "email": "no.keycloak@citizen.asia",
+            "faceImage": _data_url(b"no-keycloak-portrait-bytes"),
+            "consent": _consent(),
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["loginReady"] is False

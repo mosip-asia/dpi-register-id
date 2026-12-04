@@ -178,7 +178,7 @@ class KeycloakBridgeClient:
         uin: str,
         full_name: str,
         email: str,
-        password: str,
+        password: str | None,
     ) -> ProvisionResult:
         """
         Creates a citizen user. A Keycloak 409 means that account already exists.
@@ -186,6 +186,7 @@ class KeycloakBridgeClient:
 
         password is the credential the citizen chose. There is no default.
         It is sent only in a Keycloak credential payload and is never logged.
+        None creates a face-login user with no password.
         """
         if not self.base_url or not self.realm:
             return ProvisionResult(False, False, "keycloak is not configured")
@@ -380,26 +381,29 @@ def _user_payload(
     full_name: str,
     email: str,
     username: str,
-    password: str,
+    password: str | None,
 ) -> dict[str, Any]:
     name_parts = full_name.strip().split()
     first_name = name_parts[0] if name_parts else "Citizen"
     last_name = " ".join(name_parts[1:]) if len(name_parts) > 1 else "Citizen"
-    return {
+    payload: dict[str, Any] = {
         "username": username,
-        "email": email,
         "firstName": first_name,
         "lastName": last_name,
         "enabled": True,
         "attributes": {"uin": [uin]},
-        "credentials": [
+    }
+    if email:
+        payload["email"] = email
+    if password is not None:
+        payload["credentials"] = [
             {
                 "type": "password",
                 "value": password,
                 "temporary": False,
             }
-        ],
-    }
+        ]
+    return payload
 
 
 def _exact_user(body: Any, username: str) -> dict[str, Any] | None:

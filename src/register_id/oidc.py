@@ -96,6 +96,7 @@ class SessionResult:
     subject: str
     uin: str | None
     max_age: int
+    return_to: str = "/login"
 
 
 @dataclass(frozen=True)
@@ -236,9 +237,21 @@ def reset_store() -> None:
     _STORE.reset_memory()
 
 
-def begin_authorization() -> str:
+# Where a citizen may land after login. Anything else lands on /login.
+_CITIZEN_RETURN_PATHS = frozenset({"/login", "/id"})
+
+
+def citizen_return_to(value: str) -> str:
+    path = (value or "").strip()
+    return path if path in _CITIZEN_RETURN_PATHS else "/login"
+
+
+def begin_authorization(return_to: str = "/login") -> str:
     """
     Build the realm authorization URL and persist state plus code_verifier.
+
+    prompt=login makes Keycloak ask for the face every time, even when its own
+    session from an earlier login is still open. Machines are shared.
 
     Raises OidcConfigError when the client id or redirect URI is missing.
     Raises OidcStoreError when Redis is configured and cannot store the verifier.
@@ -247,7 +260,11 @@ def begin_authorization() -> str:
     redirect_uri = _required("KEYCLOAK_OIDC_REDIRECT_URI")
     state = secrets.token_urlsafe(32)
     verifier, challenge = _pkce_pair()
-    _STORE.set(f"state:{state}", verifier, _STATE_TTL_SECONDS)
+    pending = json.dumps(
+        {"verifier": verifier, "return_to": citizen_return_to(return_to)},
+        separators=(",", ":"),
+    )
+    _STORE.set(f"state:{state}", pending, _STATE_TTL_SECONDS)
     query = urlencode(
         {
             "response_type": "code",
@@ -257,6 +274,7 @@ def begin_authorization() -> str:
             "state": state,
             "code_challenge": challenge,
             "code_challenge_method": "S256",
+            "prompt": "login",
         }
     )
     realm = quote(_realm(), safe="")
@@ -273,8 +291,16 @@ def establish_session(code: str, state: str) -> SessionResult:
     """
     if not code or not state:
         raise OidcRequestError("Missing authorization code or state")
-    verifier = _STORE.pop(f"state:{state}")
-    if not verifier:
+    pending = _STORE.pop(f"state:{state}")
+    if not pending:
+        raise OidcRequestError("Unknown or expired login state")
+    try:
+        stored = json.loads(pending)
+        verifier = stored["verifier"]
+        return_to = citizen_return_to(stored.get("return_to", ""))
+    except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+        raise OidcRequestError("Unknown or expired login state") from None
+    if not isinstance(verifier, str) or not verifier:
         raise OidcRequestError("Unknown or expired login state")
 
     payload = _exchange_code(code, verifier)
@@ -290,7 +316,7 @@ def establish_session(code: str, state: str) -> SessionResult:
     max_age = _session_ttl(payload)
     _STORE.set(f"session:{session_id}", json.dumps(record, separators=(",", ":")), max_age)
     logger.info("OIDC session established")
-    return SessionResult(session_id=session_id, subject=subject, uin=uin, max_age=max_age)
+    return SessionResult(session_id=session_id, subject=subject, uin=uin, max_age=max_age, return_to=return_to)
 
 
 def load_session(session_id: str | None) -> dict[str, str] | None:

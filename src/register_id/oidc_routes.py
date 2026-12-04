@@ -5,6 +5,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
+from register_id.idrepo_client import get_idrepo_client
 from register_id.keycloak import get_keycloak_client
 from register_id.login_code import (
     FACE_LOGIN_HEADER,
@@ -121,10 +122,10 @@ def _clear_return_cookie(response: RedirectResponse) -> None:
 
 
 @router.get("/login/start")
-def login_start():
-    """Redirect the browser to the Keycloak authorization endpoint."""
+def login_start(return_to: str = Query("/login", alias="return")):
+    """Redirect the browser to Keycloak. After login it lands on /login or /id."""
     try:
-        authorization_url = begin_authorization()
+        authorization_url = begin_authorization(return_to)
     except OidcError as exc:
         raise _http_error(exc) from exc
     return RedirectResponse(authorization_url, status_code=302)
@@ -267,8 +268,8 @@ def login_callback(request: Request, code: str = "", state: str = ""):
     """
     Exchange the authorization code and set the session cookie.
 
-    A browser is sent to /login. Other clients still receive JSON with no
-    access token and no jwtToken field.
+    A browser is sent to the page the login started from (/login or /id).
+    Other clients still receive JSON with no access token and no jwtToken field.
     """
     try:
         result = establish_session(code, state)
@@ -279,7 +280,7 @@ def login_callback(request: Request, code: str = "", state: str = ""):
             return response
         raise _http_error(exc) from exc
     if _browser(request):
-        response = RedirectResponse("/login", status_code=302)
+        response = RedirectResponse(result.return_to, status_code=302)
         response.headers["Cache-Control"] = "no-store"
         _set_session_cookie(response, result.session_id, result.max_age)
         return response
@@ -302,6 +303,32 @@ def login_session(request: Request):
     if view is None:
         raise HTTPException(status_code=401, detail="Not signed in")
     response = JSONResponse(view)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.get("/me")
+def my_details(request: Request):
+    """
+    The signed-in citizen's own record from IDRepo.
+
+    The UIN comes only from the server session, never from the request. No face
+    image or match vector is returned. A staff account has no UIN: uin is null.
+    """
+    try:
+        view = load_session(request.cookies.get(SESSION_COOKIE_NAME))
+    except OidcError as exc:
+        raise _http_error(exc) from exc
+    if view is None:
+        raise HTTPException(status_code=401, detail="Not signed in")
+    uin = view.get("uin")
+    body: dict[str, object] = {"uin": uin or None, "details": None}
+    if uin:
+        details = get_idrepo_client().get_details(uin)
+        if details is None:
+            raise HTTPException(status_code=404, detail="No ID with that number.")
+        body["details"] = details
+    response = JSONResponse(body)
     response.headers["Cache-Control"] = "no-store"
     return response
 

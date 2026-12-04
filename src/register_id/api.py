@@ -1372,7 +1372,8 @@ def enroll_citizen_endpoint(req: EnrollRequest, request: Request):
     The browser presents a server-issued ticket. The server allocates the UIN
     and keeps that UIN and one registration id if a later step fails. The
     write cap is per ticket and comes from ENROLL_SUCCESS_LIMIT. A client UIN
-    is rejected by the request model. Password setup is a separate call and
+    is rejected by the request model. The Keycloak user for face login is
+    made here, with no password (loginReady). Password setup is a separate call and
     needs the credential ticket returned here.
     """
     attempt = _require_attempt(request)
@@ -1416,8 +1417,29 @@ def enroll_citizen_endpoint(req: EnrollRequest, request: Request):
             mail,
         )
 
+    payload["loginReady"] = _face_login_user(uin, req)
     payload["credentialTicket"] = consume_for_credentials(attempt)
     return payload
+
+
+def _face_login_user(uin: str, req: EnrollRequest) -> bool:
+    """
+    Make the Keycloak user for UIN + face login. It has no password.
+
+    The ID is already stored, so a Keycloak failure does not fail the enrolment.
+    It is logged and reported as loginReady false.
+    """
+    result = get_keycloak_client().provision_citizen(
+        uin=uin,
+        full_name=req.fullName,
+        email=req.email or "",
+        password=None,
+    )
+    if result.ok or result.detail == "account already exists":
+        logger.info("Face login user ready for %s", uin)
+        return True
+    logger.warning("Face login user not made for %s: %s", uin, result.detail)
+    return False
 
 
 @router.post("/applications", status_code=201, response_model=ApplicationCreated)

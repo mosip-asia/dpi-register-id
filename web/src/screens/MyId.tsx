@@ -1,92 +1,142 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { activityToken, activityUin, lookupRegistration } from "../api";
+import { activityToken, activityUin, ApiError, loginLogout, myDetails } from "../api";
 import { IdCard } from "../IdCard";
 import { sameRegistration, useFlow } from "../flow";
-import { ClearBrowser, CopyValue, Frame, UpdateDetailsControl } from "../ui";
+import { ClearBrowser, CopyValue, Frame } from "../ui";
 
-type Existence = "checking" | "found" | "missing" | "failed";
+/** My ID needs a login with ID number + face. Without one, the page sends you to Log in. */
+const LOGIN_FOR_MY_ID = "/api/login/start?return=/id";
+
+type View =
+  | { phase: "checking" }
+  | { phase: "login" }
+  | { phase: "no-id" }
+  | { phase: "missing" }
+  | { phase: "failed"; message: string }
+  | { phase: "in"; uin: string; details: Record<string, string> };
+
+/** Schema 0.1 fields, in the order they are shown. */
+const FIELDS: ReadonlyArray<readonly [string, string]> = [
+  ["fullName", "Full name"],
+  ["dateOfBirth", "Date of birth"],
+  ["gender", "Gender"],
+  ["phone", "Phone"],
+  ["email", "Email"],
+  ["addressLine1", "Address line 1"],
+  ["addressLine2", "Address line 2"],
+  ["addressLine3", "Address line 3"],
+  ["zone", "Zone"],
+  ["city", "City"],
+  ["province", "Province"],
+  ["region", "Region"],
+  ["postalCode", "Postal code"],
+  ["referenceIdentityNumber", "Reference ID number"],
+];
 
 export function MyId() {
-  const { fullName, dateOfBirth, uin, enrolled, recordStatus, setProveUin } = useFlow();
-  const number = (uin ?? "").trim();
-  const issuedNumber = enrolled && number !== "";
+  const { setProveUin } = useFlow();
+  const navigate = useNavigate();
+  const [view, setView] = useState<View>({ phase: "checking" });
   const [attempt, setAttempt] = useState(0);
-  const [existence, setExistence] = useState<Existence | "none">(issuedNumber ? "checking" : "none");
+  const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
-    if (!issuedNumber) {
-      setExistence("none");
-      return;
-    }
     let active = true;
-    setExistence("checking");
-    lookupRegistration(number)
+    setView({ phase: "checking" });
+    myDetails()
       .then((result) => {
-        if (active) setExistence(result.found ? "found" : "missing");
+        if (!active) return;
+        if (result === null) {
+          setView({ phase: "login" });
+          window.location.assign(LOGIN_FOR_MY_ID);
+        } else if (!result.uin) {
+          setView({ phase: "no-id" });
+        } else {
+          setView({ phase: "in", uin: result.uin, details: result.details ?? {} });
+        }
       })
-      .catch(() => {
-        if (active) setExistence("failed");
+      .catch((caught: unknown) => {
+        if (!active) return;
+        if (caught instanceof ApiError && caught.status === 404) setView({ phase: "missing" });
+        else setView({ phase: "failed", message: caught instanceof ApiError ? caught.message : "Your ID could not be loaded." });
       });
     return () => {
       active = false;
     };
-  }, [issuedNumber, number, attempt]);
+  }, [attempt]);
 
-  const showCard = issuedNumber && (existence === "found" || existence === "failed");
+  async function onLogout() {
+    setLeaving(true);
+    await loginLogout();
+    void navigate({ to: "/" });
+  }
 
   return (
     <Frame title="My ID">
-      {existence === "checking" ? (
+      {view.phase === "checking" ? (
         <p className="status" role="status">
-          Checking this ID…
+          Checking your login…
         </p>
       ) : null}
-      {showCard ? (
+      {view.phase === "login" ? (
+        <p className="status" role="status">
+          Opening Log in. You will confirm it is you with your ID number and face.
+        </p>
+      ) : null}
+      {view.phase === "no-id" ? (
+        <div className="panel">
+          <p>This account has no ID number. Staff accounts use the Staff page.</p>
+        </div>
+      ) : null}
+      {view.phase === "missing" ? (
+        <div className="panel">
+          <p>No ID with that number.</p>
+        </div>
+      ) : null}
+      {view.phase === "failed" ? (
+        <p className="note" role="alert">
+          {view.message}
+        </p>
+      ) : null}
+      {view.phase === "in" ? (
         <div className="stack">
           <div className="uin-row">
-            <p className="uin">{number}</p>
-            <CopyValue value={number} />
+            <p className="uin">{view.uin}</p>
+            <CopyValue value={view.uin} />
           </div>
-          <IdCard uin={number} fullName={fullName} dateOfBirth={dateOfBirth} />
-          {existence === "failed" ? (
-            <p className="note" role="alert">
-              The ID could not be checked. Try again.
-            </p>
-          ) : null}
+          <IdCard uin={view.uin} fullName={view.details.fullName ?? ""} dateOfBirth={view.details.dateOfBirth ?? ""} />
+          <dl className="my-details">
+            {FIELDS.filter(([key]) => view.details[key]).map(([key, label]) => (
+              <div key={key}>
+                <dt>{label}</dt>
+                <dd>{view.details[key]}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
-      ) : existence === "checking" ? null : (
-        <div className="panel">
-          <p>
-            {existence === "missing"
-              ? "No ID with that number."
-              : "No ID yet"}
-          </p>
-        </div>
-      )}
-      <ClearBrowser />
-      {recordStatus && showCard ? <p>Record status: {recordStatus}</p> : null}
-      <p>A face check is a match only when the server says so.</p>
-      <p>This page does not hold a login token.</p>
+      ) : null}
+      {view.phase === "in" || view.phase === "no-id" || view.phase === "missing" ? <ClearBrowser /> : null}
       <div className="actions">
-        {showCard ? (
-          <Link to="/prove" className="primary" onClick={() => setProveUin(number)}>
+        {view.phase === "in" ? (
+          <Link to="/prove" className="primary" onClick={() => setProveUin(view.uin)}>
             Use this ID
           </Link>
-        ) : existence === "failed" ? (
-          <button type="button" className="primary" onClick={() => setAttempt((current) => current + 1)}>
-            Try again
-          </button>
-        ) : existence === "checking" || enrolled ? null : (
-          <Link to="/enroll/consent" className="primary">
-            Start enrollment
-          </Link>
-        )}
-        <UpdateDetailsControl />
-        {activityToken() && sameRegistration(activityUin(), number) ? (
+        ) : null}
+        {view.phase === "in" && activityToken() && sameRegistration(activityUin(), view.uin) ? (
           <Link to="/id/activity" className="secondary">
             My activity
           </Link>
+        ) : null}
+        {view.phase === "failed" ? (
+          <button type="button" className="primary" onClick={() => setAttempt((current) => current + 1)}>
+            Try again
+          </button>
+        ) : null}
+        {view.phase === "in" || view.phase === "no-id" || view.phase === "missing" ? (
+          <button type="button" className="secondary" disabled={leaving} onClick={() => void onLogout()}>
+            {leaving ? "Logging out…" : "Log out"}
+          </button>
         ) : null}
       </div>
     </Frame>

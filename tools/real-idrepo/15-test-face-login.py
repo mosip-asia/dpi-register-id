@@ -3,9 +3,10 @@
 Usage: uv run python tools/real-idrepo/15-test-face-login.py .env   (app at :8000, Keycloak at :8080/auth,
 face login bound by scripts/keycloak_face_login.py)
 1. Enrol a synthetic citizen (synthetic face numbers, as tools/real-idrepo/12-test-portal-api.py).
-2. Make the Keycloak user by hand (username = UIN, attribute uin). Phase 4 will do this at enrol.
-3. Act as the browser: Log in -> Keycloak -> face page -> face check -> post the code to Keycloak
-   -> Keycloak redeems it at the app -> app callback -> /api/login/session.
+   Enrol also makes the Keycloak user (username = UIN, attribute uin, no password).
+2. Act as the browser opening My ID: Log in -> Keycloak -> face page -> face check -> post the code
+   to Keycloak -> Keycloak redeems it at the app -> app callback -> back on /id -> /api/me.
+3. Log out and open My ID again: Keycloak must ask for the face again.
 Prints status lines only, never codes, cookies or secrets.
 """
 import random
@@ -54,22 +55,24 @@ r = api.post(f"{APP}/api/enroll", headers={"x-enroll-ticket": ticket}, timeout=1
 step("enrol", r.status_code == 200, f"HTTP {r.status_code}")
 uin = r.json()["uin"]
 print("    test UIN:", uin)
-
-# 2. Keycloak user (by hand for now)
+step("enrol made the Keycloak user", r.json().get("loginReady") is True, f"loginReady={r.json().get('loginReady')}")
 tok = requests.post(f"{KC}/realms/master/protocol/openid-connect/token", timeout=10, data={
     "grant_type": "password", "client_id": "admin-cli",
     "username": env["KEYCLOAK_ADMIN_USER"], "password": env["KEYCLOAK_ADMIN_PASSWORD"]}).json()["access_token"]
 H = {"Authorization": f"Bearer {tok}"}
-r = requests.post(f"{KC}/admin/realms/mosip/users", headers=H, timeout=10, json={
-    "username": uin, "enabled": True, "firstName": "Face Login", "lastName": f"Test {tag}",
-    "email": f"face.login{tag}@example.org", "emailVerified": True, "attributes": {"uin": [uin]}})
-step("keycloak user", r.status_code == 201, f"HTTP {r.status_code}")
+users = requests.get(f"{KC}/admin/realms/mosip/users", headers=H, timeout=10, params={"username": uin, "exact": "true"}).json()
+creds = requests.get(f"{KC}/admin/realms/mosip/users/{users[0]['id']}/credentials", headers=H, timeout=10).json() if users else None
+step("Keycloak user has the UIN and no password", len(users) == 1 and users[0].get("attributes", {}).get("uin") == [uin] and creds == [],
+     f"users={len(users)} credentials={len(creds or [])}")
 
-# 3. Browser
+# 2. Browser opens My ID
 b = requests.Session()
-r = b.get(f"{APP}/api/login/start", allow_redirects=False, timeout=10)
-step("app sends to Keycloak", r.status_code in (302, 303, 307) and "/auth/realms/mosip/" in r.headers.get("location", ""),
-     f"HTTP {r.status_code}")
+r = b.get(f"{APP}/api/me", timeout=10)
+step("My ID without login is refused", r.status_code == 401, f"HTTP {r.status_code}")
+r = b.get(f"{APP}/api/login/start", params={"return": "/id"}, allow_redirects=False, timeout=10)
+kc_auth = r.headers.get("location", "")
+step("app sends to Keycloak and asks for a fresh login", r.status_code in (302, 303, 307) and "/auth/realms/mosip/" in kc_auth
+     and parse_qs(urlsplit(kc_auth).query).get("prompt") == ["login"], f"HTTP {r.status_code}")
 r = b.get(r.headers["location"], allow_redirects=False, timeout=10, headers={"Accept": "text/html"})
 loc = r.headers.get("location", "")
 step("Keycloak sends to face page", r.status_code in (302, 303) and loc.startswith(f"{APP}/login/face"),
@@ -92,10 +95,26 @@ loc = r.headers.get("location", "")
 step("Keycloak accepts the code and sends back to the app", r.status_code in (302, 303) and loc.startswith(f"{APP}/api/login/callback"),
      f"HTTP {r.status_code} -> {urlsplit(loc).path or r.text[:300]}")
 r = b.get(loc, allow_redirects=False, timeout=30, headers={"Accept": "text/html"})
-step("app callback sets the session", r.status_code in (302, 303), f"HTTP {r.status_code} -> {r.headers.get('location', '')}")
+step("app callback sets the session and returns to My ID", r.status_code in (302, 303) and r.headers.get("location") == "/id",
+     f"HTTP {r.status_code} -> {r.headers.get('location', '')}")
 r = b.get(f"{APP}/api/login/session", timeout=10)
-step("signed in as the citizen", r.status_code == 200 and (r.json().get("uin") == uin or r.json().get("subject")),
+step("signed in as the citizen", r.status_code == 200 and r.json().get("uin") == uin,
      f"HTTP {r.status_code} uin={r.json().get('uin') if r.ok else '-'}")
+r = b.get(f"{APP}/api/me", params={"uin": "1111111111"}, timeout=30)
+me = r.json() if r.ok else {}
+details = me.get("details") or {}
+step("My ID shows this citizen's own record", r.status_code == 200 and me.get("uin") == uin
+     and details.get("fullName") == f"Face Login Test {tag}" and details.get("city") == "City",
+     f"HTTP {r.status_code} fields={sorted(details)}")
+
+# 3. Log out, open My ID again: the face must be asked again (shared machines).
+b.post(f"{APP}/api/login/logout", timeout=10)
+r = b.get(f"{APP}/api/me", timeout=10)
+step("after Log out My ID is refused", r.status_code == 401, f"HTTP {r.status_code}")
+r = b.get(f"{APP}/api/login/start", params={"return": "/id"}, allow_redirects=False, timeout=10)
+r = b.get(r.headers["location"], allow_redirects=False, timeout=10, headers={"Accept": "text/html"})
+again = r.headers.get("location", "")
+step("Keycloak asks for the face again", again.startswith(f"{APP}/login/face"), f"HTTP {r.status_code} -> {urlsplit(again).path}")
 
 # A face far from the enrolled one must not get a code.
 challenge = b.post(f"{APP}/api/face/challenge", json={"purpose": "check"}, timeout=30).json()["challengeId"]

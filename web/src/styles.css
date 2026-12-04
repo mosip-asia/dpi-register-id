@@ -669,6 +669,30 @@ a.primary:hover {
   gap: var(--space-sm);
 }
 
+/* My ID: the citizen's own stored details, one row each. */
+.my-details {
+  display: grid;
+  margin: 0;
+  border-top: 1px solid var(--color-rule);
+}
+
+.my-details > div {
+  display: grid;
+  grid-template-columns: minmax(8rem, 12rem) 1fr;
+  gap: var(--space-sm);
+  padding: var(--space-xs) 0;
+  border-bottom: 1px solid var(--color-rule);
+}
+
+.my-details dt {
+  color: var(--color-ink-3);
+}
+
+.my-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .stage,
 .face-stage {
   position: relative;

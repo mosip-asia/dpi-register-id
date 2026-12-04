@@ -117,3 +117,28 @@ def build_identity(
             continue
         identity[field] = _language(value) if field in _LANGUAGE_FIELDS else value
     return identity
+
+
+def read_identity(identity: dict[str, Any]) -> dict[str, str]:
+    """
+    The schema fields of a stored identity as plain text, for the citizen's own page.
+
+    A language field is a list of {language, value}; the first value is used.
+    A missing field is left out.
+    """
+    fields: dict[str, str] = {}
+    for field in IDENTITY_FIELDS:
+        if field == "IDSchemaVersion":
+            continue
+        raw = identity.get(field)
+        if isinstance(raw, list):
+            raw = next(
+                (item.get("value") for item in raw if isinstance(item, dict) and item.get("value")),
+                None,
+            )
+        if raw is None or isinstance(raw, (dict, list)):
+            continue
+        text = str(raw).strip()
+        if text:
+            fields[field] = text
+    return fields

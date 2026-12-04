@@ -377,7 +377,9 @@ def test_redis_is_used_when_configured_and_memory_is_not(monkeypatch):
     assert oidc._STORE._memory._items == {}
     state_key = f"register-id:oidc:state:{query['state']}"
     assert state_key in fake.store
-    verifier = fake.store[state_key]
+    pending = json.loads(fake.store[state_key])
+    verifier = pending["verifier"]
+    assert pending["return_to"] == "/login"
     assert _s256(verifier) == query["code_challenge"]
 
     captured = _callback(
@@ -691,3 +693,64 @@ def test_desk_prefers_admin_when_both_roles_present():
     session = client.get("/api/desk/session")
     assert session.status_code == 200
     assert session.json()["role"] == "admin"
+
+
+def test_citizen_login_asks_keycloak_for_a_fresh_login():
+    assert _start_query()["prompt"] == "login"
+
+
+@pytest.mark.parametrize(("asked", "landing"), [("/id", "/id"), ("/login", "/login"), ("https://evil.example/", "/login"), ("/admin", "/login")])
+def test_citizen_login_returns_only_to_known_pages(asked, landing):
+    response = client.get("/api/login/start", params={"return": asked}, follow_redirects=False)
+    query = {key: values[0] for key, values in parse_qs(urlparse(response.headers["location"]).query).items()}
+    with patch(
+        "register_id.oidc.requests.post",
+        return_value=_TokenResponse(200, {"access_token": ACCESS_TOKEN, "id_token": _jwt({"sub": "s", "uin": "9"}), "expires_in": 90}),
+    ):
+        returned = client.get(
+            "/api/login/callback",
+            params={"code": AUTH_CODE, "state": query["state"]},
+            headers={"accept": "text/html"},
+            follow_redirects=False,
+        )
+    assert returned.status_code == 302
+    assert returned.headers["location"] == landing
+
+
+def _signed_in(uin: str | None) -> None:
+    claims = {"sub": "citizen-sub"}
+    if uin:
+        claims["uin"] = uin
+    _callback(_start_query(), {"access_token": ACCESS_TOKEN, "id_token": _jwt(claims), "expires_in": 90})
+
+
+def test_my_details_needs_a_login():
+    response = client.get("/api/me")
+    assert response.status_code == 401
+
+
+def test_my_details_use_the_session_uin_only(monkeypatch):
+    asked: list[str] = []
+
+    class FakeIdRepo:
+        def get_details(self, uin):
+            asked.append(uin)
+            return {"UIN": uin, "fullName": "Ada Lovelace", "dateOfBirth": "1994/04/04", "city": "Bangkok"}
+
+    monkeypatch.setattr("register_id.oidc_routes.get_idrepo_client", lambda: FakeIdRepo())
+    _signed_in("4691579856")
+    response = client.get("/api/me", params={"uin": "1111111111"})
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert asked == ["4691579856"]
+    body = response.json()
+    assert body["uin"] == "4691579856"
+    assert body["details"]["fullName"] == "Ada Lovelace"
+    assert body["details"]["city"] == "Bangkok"
+
+
+def test_my_details_for_an_account_with_no_uin():
+    _signed_in(None)
+    response = client.get("/api/me")
+    assert response.status_code == 200
+    assert response.json() == {"uin": None, "details": None}

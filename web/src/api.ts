@@ -337,6 +337,16 @@ export async function loginSession(): Promise<CitizenLogin | null> {
   return response.json() as Promise<CitizenLogin>;
 }
 
+/** The signed-in citizen's own record. uin is null for an account with no ID number. */
+export type MyDetails = { uin: string | null; details: Record<string, string> | null };
+
+export async function myDetails(): Promise<MyDetails | null> {
+  const response = await fetch("/api/me", { cache: "no-store" });
+  if (response.status === 401) return null;
+  if (!response.ok) throw await readError(response);
+  return response.json() as Promise<MyDetails>;
+}
+
 export async function loginLogout() {
   await fetch("/api/login/logout", { method: "POST" });
 }

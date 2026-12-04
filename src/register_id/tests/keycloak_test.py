@@ -433,3 +433,22 @@ def _scalar_items(value: Any, key: str = ""):
             yield from _scalar_items(child, key)
     else:
         yield key, value
+
+
+def test_face_login_user_has_no_password(monkeypatch):
+    calls: list[dict] = []
+
+    def post(url: str, data=None, json=None, headers=None, timeout=None):
+        if url.endswith("/protocol/openid-connect/token"):
+            return FakeResponse(200, {"access_token": ADMIN_TOKEN})
+        calls.append(json)
+        return FakeResponse(201)
+
+    monkeypatch.setattr(keycloak.requests, "post", post)
+    result = make_client().provision_citizen(UIN, FULL_NAME, "", None)
+
+    assert result.ok is True
+    assert calls[0]["username"] == UIN
+    assert calls[0]["attributes"] == {"uin": [UIN]}
+    assert "credentials" not in calls[0]
+    assert "email" not in calls[0]

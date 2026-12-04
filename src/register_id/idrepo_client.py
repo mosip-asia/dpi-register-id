@@ -657,6 +657,29 @@ class IDRepoClient:
         Ordinary reads omit face_image and cbeff_xml. Name, email, status, and the login flag stay.
         MOSIP answers HTTP 200 with an `errors` list when the UIN is unknown, so errors mean not found.
         """
+        data = self._read_identity(uin, include_biometrics)
+        if data is None:
+            return None
+        return _record_from_read_response(data, uin, include_biometrics)
+
+    def get_details(self, uin: str) -> dict[str, str] | None:
+        """
+        Every schema field stored for this UIN as plain text, for the citizen's own page.
+
+        No face image, CBEFF, or match vector. None when the UIN is not found.
+        """
+        from register_id.identity_schema import read_identity
+
+        data = self._read_identity(uin, False)
+        if data is None:
+            return None
+        identity = (data.get("response") or {}).get("identity") or {}
+        details = read_identity(identity)
+        details.setdefault("UIN", uin)
+        return details
+
+    def _read_identity(self, uin: str, include_biometrics: bool) -> dict[str, Any] | None:
+        """The GetIdentity envelope, or None when MOSIP does not have this UIN."""
         params = {"type": "all" if include_biometrics else "demo", "idType": "UIN"}
         path = f"/idrepository/v1/identity/idvid/{uin}"
 
@@ -666,7 +689,7 @@ class IDRepoClient:
             if r is not None and r.status_code == 200:
                 data = r.json()
                 if not data.get("errors") and data.get("response"):
-                    return _record_from_read_response(data, uin, include_biometrics)
+                    return data
         except Exception as e:
             logger.debug(f"IDRepo remote get failed: {e}")
 
@@ -677,7 +700,7 @@ class IDRepoClient:
                 r = client.get(path, params=params)
                 if r.status_code == 200:
                     self.last_status = None
-                    return _record_from_read_response(r.json(), uin, include_biometrics)
+                    return r.json()
             except Exception as e:
                 logger.error(f"In-process IDRepo fallback get failed: {e}")
 
