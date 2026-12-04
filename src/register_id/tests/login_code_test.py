@@ -198,7 +198,7 @@ def test_sweep_and_hash_only_do_not_issue_a_code(codes):
     assert body["loginCode"] is None
 
 
-def test_locked_and_disabled_logins_issue_no_code(codes):
+def test_locked_and_disabled_logins_issue_no_code(codes, monkeypatch):
     locked = "7200000003"
     base = _descriptor(61)
     _seed_gallery(codes, locked, [base])
@@ -209,7 +209,10 @@ def test_locked_and_disabled_logins_issue_no_code(codes):
 
     disabled = "7200000004"
     _seed_gallery(codes, disabled, [base])
-    assert codes.set_login_disabled(disabled, True) is True
+    monkeypatch.setattr(
+        "register_id.keycloak.KeycloakBridgeClient.login_enabled",
+        lambda self, uin: False if uin == disabled else None,
+    )
     body = _face(disabled, _noisy(base, 63)).json()
     assert body["isFaceMatch"] is True
     assert body["loginCode"] is None

@@ -17,7 +17,7 @@ def list_citizens(limit: int = 20):
     from register_id.idrepo_client import get_idrepo_client
 
     idrepo = get_idrepo_client()
-    citizens = idrepo.list_identities(limit=limit)
+    citizens = idrepo.list_identities(limit=limit) or []  # None: the real IDRepo has no list
 
     table = Table(title=f"Enrolled Citizens via MOSIP IDRepo ({idrepo.base_url})")
     table.add_column("UIN", style="cyan", no_wrap=True)

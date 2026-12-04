@@ -152,14 +152,8 @@ def test_update_demographics_login_flag_and_delete_face():
     assert corrected["status"] == "biometric"
     assert client.get_face_templates(uin)
 
-    assert client.set_login_disabled(uin, True) is True
-    assert client.get_identity(uin)["login_disabled"] is True
     listed = next(item for item in client.list_identities(limit=50) if item["uin"] == uin)
-    assert listed["login_disabled"] is True
     assert "face_image" not in listed
-
-    assert client.set_login_disabled(uin, False) is True
-    assert client.get_identity(uin)["login_disabled"] is False
 
     assert client.delete_face(uin) is True
     cleared = client.get_identity(uin, include_biometrics=True)
@@ -176,5 +170,4 @@ def test_update_demographics_login_flag_and_delete_face():
 
     missing = "7788-1200-0099"
     assert client.update_demographics(missing, "Nobody", "nobody@dopa.gov.th") is False
-    assert client.set_login_disabled(missing, True) is False
     assert client.delete_face(missing) is False

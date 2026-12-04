@@ -13,6 +13,7 @@ That path stores the CBEFF document. The hash-only path does not.
 
 import ipaddress
 import logging
+from concurrent.futures import ThreadPoolExecutor
 import math
 import re
 import secrets
@@ -641,6 +642,27 @@ def read_audit(
     return _with_officer_text(rows)
 
 
+def _enrolled_here(idrepo, limit: int) -> list[dict[str, Any]]:
+    """
+    The real MOSIP IDRepo has no list call. List the UINs this app enrolled,
+    newest first, from the permanent enrol log, and read each record.
+    """
+    uins: list[str] = []
+    for event in reversed(list_events()):
+        if event.get("kind") != "enroll" or event.get("result") != "success":
+            continue
+        uin = str(event.get("uin") or "")
+        if uin and uin not in uins:
+            uins.append(uin)
+        if len(uins) >= limit:
+            break
+    if not uins:
+        return []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        records = list(pool.map(lambda one: idrepo.get_identity(one, include_biometrics=False), uins))
+    return [record for record in records if record]
+
+
 @router.get("/citizens", response_model=list[CitizenSummary])
 def list_citizens(
     request: Request,
@@ -656,6 +678,8 @@ def list_citizens(
     _require_operator(authorization, VIEW_ROLES, request)
     idrepo = get_idrepo_client()
     citizens = idrepo.list_identities(limit=50)
+    if citizens is None:
+        citizens = _enrolled_here(idrepo, limit=50)
     needle = (q or "").strip()
     if needle:
         folded = needle.casefold()
@@ -666,6 +690,15 @@ def list_citizens(
                 matched = [exact]
         citizens = matched
     return [_citizen_summary(row) for row in citizens]
+
+
+def _login_disabled(uin: str, citizen: dict[str, Any]) -> bool | None:
+    """Keycloak holds the login switch. The mock IDRepo may also carry the old flag."""
+    enabled = get_keycloak_client().login_enabled(uin)
+    if enabled is not None:
+        return not enabled
+    flag = citizen.get("login_disabled")
+    return None if flag is None else bool(flag)
 
 
 @router.get("/citizens/{uin}")
@@ -685,7 +718,7 @@ def get_citizen(uin: str, request: Request,
         "fullName": citizen["full_name"],
         "email": citizen.get("email"),
         "status": citizen.get("status"),
-        "loginDisabled": citizen.get("login_disabled"),
+        "loginDisabled": _login_disabled(uin, citizen),
         "locked": is_locked(uin),
         "createdAt": str(citizen.get("created_at")),
     }
@@ -779,19 +812,6 @@ def set_citizen_login_disabled(
             request=request,
         )
         raise HTTPException(status_code=502, detail="Keycloak login was not changed.")
-    saved = idrepo.set_login_disabled(uin, body.disabled)
-    if not saved:
-        _mutation(
-            actor,
-            uin,
-            "failure",
-            "registry login flag was not changed",
-            "login",
-            body.reason,
-            event_name=event_name,
-            request=request,
-        )
-        raise HTTPException(status_code=502, detail="Registry login flag was not changed.")
     _mutation(
         actor,
         uin,
@@ -1825,6 +1845,9 @@ def _login_code_for(result: AuthResponse, attempt: str) -> str | None:
         return None
     identity = get_idrepo_client().find_identity(stored)
     if not identity or identity.get("login_disabled"):
+        return None
+    if get_keycloak_client().login_enabled(stored) is False:
+        # An officer turned this login off (Keycloak holds the switch).
         return None
     try:
         return issue_code(stored, attempt)

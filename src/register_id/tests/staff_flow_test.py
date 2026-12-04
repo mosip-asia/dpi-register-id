@@ -30,10 +30,15 @@ def isolated(monkeypatch: pytest.MonkeyPatch, tmp_path):
     monkeypatch.setenv("LOG_DIR", str(tmp_path))
     monkeypatch.setenv("REGISTER_ID_OPERATOR_TOKEN", "stage-operator-token")
     monkeypatch.setenv("REGISTER_ID_OPERATOR_ROLE", "reader")
-    monkeypatch.setattr(
-        "register_id.keycloak.KeycloakBridgeClient.set_login_enabled",
-        lambda self, uin, email, enabled: ProvisionResult(True, False, "enabled updated"),
-    )
+    logins: dict[str, bool] = {}
+
+    def set_login_enabled(self, uin, email, enabled):
+        logins[uin] = enabled
+        return ProvisionResult(True, False, "enabled updated")
+
+    # Keycloak holds the login on/off switch.
+    monkeypatch.setattr("register_id.keycloak.KeycloakBridgeClient.set_login_enabled", set_login_enabled)
+    monkeypatch.setattr("register_id.keycloak.KeycloakBridgeClient.login_enabled", lambda self, uin: logins.get(uin))
     local = IDRepoClient(base_url="http://127.0.0.1:9", enable_inprocess_fallback=True)
     monkeypatch.setattr("register_id.api.get_idrepo_client", lambda: local)
     return tmp_path

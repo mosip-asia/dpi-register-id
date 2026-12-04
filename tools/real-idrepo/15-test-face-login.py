@@ -9,6 +9,7 @@ face login bound by scripts/keycloak_face_login.py)
 3. Log out and open My ID again: Keycloak must ask for the face again.
 4. Give the UIN officer, then admin, in Keycloak. Staff -> Log in -> face -> /staff, and the desk or
    admin API answers. The roles are taken away at the end.
+6. The Desk on the real IDRepo: list, correct name and email, login off and on, delete face.
 5. As that admin, give a second citizen officer, switch it to admin, and remove it through /api/staff.
    The admin cannot change their own role, and an ID with no login is refused.
 Prints status lines only, never codes, cookies or secrets.
@@ -163,7 +164,7 @@ def enrol_second():
         "addressLine1": "Line 1", "addressLine2": "Line 2", "addressLine3": "Line 3",
         "region": "Region", "province": "Province", "city": "City", "zone": "Zone", "postalCode": "10200",
         "referenceIdentityNumber": f"{rng.randint(10**9, 10**10 - 1)}",
-        "faceImage": JPEG, "faceDescriptors": [[rng.uniform(-0.2, 0.2) for _ in range(128)]] * 3,
+        "faceImage": JPEG, "faceDescriptors": [second_face] * 3,
         "liveness": dict(SWEEP, challengeId=ch),
         "consent": {"accepted": True, "purpose": "Create a citizen ID and store the face image for this registration",
                     "acceptedAt": time.time(), "language": "eng"}})
@@ -176,6 +177,17 @@ def enrol_second():
 
 
 other_id = None
+second_face = [round(rng.uniform(-0.2, 0.2), 6) for _ in range(128)]
+
+
+def face_code(who, probe):
+    """Ask the face-login check for a code, as the face page does."""
+    ch = requests.post(f"{APP}/api/face/challenge", json={"purpose": "check"}, timeout=30).json()["challengeId"]
+    return requests.post(f"{APP}/api/login/face", timeout=60, json={
+        "uin": who, "attempt": "step15-desk-check-" + "0" * 20, "probeDescriptor": probe,
+        "liveness": dict(SWEEP, challengeId=ch)}).json()
+
+
 mosip_roles = {r["name"]: r for r in requests.get(f"{KC}/admin/realms/mosip/roles", headers=H, timeout=10).json()}
 role_url = f"{KC}/admin/realms/mosip/users/{users[0]['id']}/role-mappings/realm"
 try:
@@ -209,6 +221,36 @@ try:
     step("an admin cannot remove their own role", r.status_code == 409, f"HTTP {r.status_code}")
     r = admin.post(f"{APP}/api/staff", json={"uin": "1000000001", "role": "officer", **why}, timeout=30)
     step("an ID with no login is refused", r.status_code == 404, f"HTTP {r.status_code}")
+
+    # 6. The Desk on the real IDRepo (FINDINGS bugs 6-8), on the second citizen.
+    r = admin.get(f"{APP}/api/citizens", timeout=120)
+    step("Desk list shows the new citizen", r.status_code == 200 and any(row["uin"] == other_uin for row in r.json()),
+         f"HTTP {r.status_code} rows={len(r.json()) if r.ok else '-'}")
+    r = admin.post(f"{APP}/api/citizens/{other_uin}/demographics", timeout=60, json={
+        "fullName": "Second Officer Corrected", "email": "corrected@example.org", "reason": "Correct a misspelled legal name"})
+    person = admin.get(f"{APP}/api/citizens/{other_uin}", timeout=30).json()
+    step("Save corrects the name and email in the real IDRepo", r.status_code == 200
+         and person.get("fullName") == "Second Officer Corrected" and person.get("email") == "corrected@example.org",
+         f"HTTP {r.status_code} name={person.get('fullName')}")
+    v = face_code(other_uin, second_face)
+    step("the corrected citizen still logs in with the face", bool(v.get("loginCode")), f"match={v.get('isFaceMatch')}")
+    r = admin.post(f"{APP}/api/citizens/{other_uin}/login-disabled", timeout=30,
+                   json={"disabled": True, "reason": "Disable login after a desk review"})
+    person = admin.get(f"{APP}/api/citizens/{other_uin}", timeout=30).json()
+    v = face_code(other_uin, second_face)
+    step("Login off: the Desk shows it and the face gets no code", r.status_code == 200
+         and person.get("loginDisabled") is True and not v.get("loginCode"), f"HTTP {r.status_code} code={'yes' if v.get('loginCode') else 'no'}")
+    r = admin.post(f"{APP}/api/citizens/{other_uin}/login-disabled", timeout=30,
+                   json={"disabled": False, "reason": "Turn login back on after review"})
+    v = face_code(other_uin, second_face)
+    step("Login on again: the face gets a code", r.status_code == 200 and bool(v.get("loginCode")), f"HTTP {r.status_code}")
+    r = admin.post(f"{APP}/api/citizens/{other_uin}/delete-face", timeout=60,
+                   json={"reason": "Remove a face that is no longer valid"})
+    v = face_code(other_uin, second_face)
+    details = admin.get(f"{APP}/api/citizens/{other_uin}", timeout=30).json()
+    step("Delete face: the same face no longer matches, the record stays", r.status_code == 200
+         and not v.get("isFaceMatch") and details.get("fullName") == "Second Officer Corrected",
+         f"HTTP {r.status_code} match={v.get('isFaceMatch')}")
 finally:
     requests.delete(role_url, headers=H, json=[mosip_roles["officer"], mosip_roles["admin"]], timeout=10)
     if other_id:

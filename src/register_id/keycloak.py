@@ -294,6 +294,32 @@ class KeycloakBridgeClient:
             return ProvisionResult(True, False, "enabled updated")
         return ProvisionResult(False, False, f"keycloak status {updated.status_code}")
 
+    def login_enabled(self, uin: str) -> bool | None:
+        """True or False for the realm user carrying this UIN. None: no user, or Keycloak not reachable."""
+        if not self.base_url or not self.realm:
+            return None
+        admin_token = self.get_admin_token()
+        if not admin_token:
+            return None
+        try:
+            res = _keycloak_call(
+                "get",
+                f"{self.base_url}/admin/realms/{self.realm}/users",
+                idempotent=True,
+                params={"q": f"uin:{uin}"},
+                headers=_auth_headers(admin_token),
+            )
+            body = res.json() if res.status_code == 200 else None
+        except (requests.RequestException, ValueError):
+            logger.error("Keycloak login state lookup failed")
+            return None
+        if not isinstance(body, list):
+            return None
+        matches = [u for u in body if isinstance(u, dict) and _uin_state(u, uin) == "match"]
+        if len(matches) != 1:
+            return None
+        return matches[0].get("enabled") is True
+
     def citizen_login_username(self, uin: str) -> CitizenLoginLookup:
         """
         Username for a face login.

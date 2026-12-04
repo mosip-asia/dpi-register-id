@@ -79,6 +79,13 @@ def build_iso19794_5_record(
     return record_header + facial_info_header + jpeg_bytes
 
 
+# A 1x1 grey JPEG. delete_face stores it in place of the face (the real IDRepo needs one face entry).
+BLANK_FACE_JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDREN"
+    "Dg8QEBEQCgwSExIQEw8QEBD/yQALCAABAAEBAREA/8wABgAQEAX/2gAIAQEAAD8A0s8g/9k="
+)
+
+
 def build_cbeff_xml(
     uin: str,
     jpeg_bytes: bytes,
