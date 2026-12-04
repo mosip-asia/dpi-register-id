@@ -9,7 +9,6 @@ import pytest
 import requests
 
 import register_id.keycloak as keycloak
-from register_id.models import CredentialResponse
 
 CITIZEN_PASSWORD = "citizen-only-secret"
 ADMIN_PASSWORD = "admin-only-secret"
@@ -92,11 +91,7 @@ def test_provision_result_is_boolean_compatible():
     assert bool(failed) is False
     assert created.ok is True and created.created is True and created.detail == "created"
     assert failed.ok is False and failed.created is False
-
-    accepted = CredentialResponse(status="SUCCESS", uin=UIN, keycloakProvisioned=created)
-    rejected = CredentialResponse(status="SUCCESS", uin=UIN, keycloakProvisioned=failed)
-    assert accepted.keycloakProvisioned is True
-    assert rejected.keycloakProvisioned is False
+    assert int(created) == 1 and int(failed) == 0
 
 
 def test_create_sends_password_only_as_credential_and_omits_biometrics(monkeypatch):

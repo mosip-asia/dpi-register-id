@@ -15,7 +15,7 @@ from register_id.audit import list_events
 from register_id.face_descriptor import FACE_DESCRIPTOR_ENGINE
 from register_id.idrepo_client import IDRepoClient
 from register_id.keycloak import ProvisionResult
-from register_id.staff import add_member
+from register_id.tests.conftest import desk_member
 
 client = TestClient(app)
 
@@ -172,8 +172,8 @@ def test_activity_grant_stores_only_a_hash_and_expires(tmp_path, monkeypatch):
 
 
 def test_officer_can_search_and_correct_but_not_administer(isolated):
-    officer = add_member("Desk Officer", "officer.desk@register.test", "officer")
-    headers = _headers(officer["token"])
+    officer = desk_member("officer.desk@register.test", "officer")
+    headers = officer["headers"]
     email = "naree@citizen.asia"
     uin = _enroll("Naree Somsak", email)
 
@@ -294,8 +294,8 @@ def test_admin_cannot_change_their_own_role(isolated, monkeypatch):
 
 
 def test_admin_manages_staff_face_and_all_checks(isolated, monkeypatch):
-    admin = add_member("Desk Admin", "admin.desk@register.test", "admin")
-    headers = _headers(admin["token"])
+    admin = desk_member("admin.desk@register.test", "admin")
+    headers = admin["headers"]
     uin = _uin()
     uin = _enroll("Chai Wit", "chai@citizen.asia")
 

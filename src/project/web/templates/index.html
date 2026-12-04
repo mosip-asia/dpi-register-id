@@ -195,7 +195,6 @@
 
 <script>
   let currentImageBase64 = null;
-  let enrolledCredentialUin = null;
   let faceCurrentlyAccepted = false;
   const video = document.getElementById('webcam');
   const previewImg = document.getElementById('preview-img');
@@ -1225,7 +1224,6 @@
 
       if (res.ok && data.status === 'SUCCESS') {
         const uin = data.uin || '';
-        enrolledCredentialUin = uin;
         document.getElementById('in-uin').value = uin;
         diag.match.status = 'enrolled';
         diag.match.message = `Templates stored for ${uin}` + (faceViews ? ` (${faceViews.length} views)` : ' (front only)');
@@ -1237,14 +1235,7 @@
           <div>UIN: <span class="font-monospace fw-bold">${escapeHtml(uin)}</span></div>
           <div>Backend: <span class="font-monospace text-primary">${escapeHtml(String(data.backend || '').toUpperCase())}</span> | CBEFF XML: <span class="badge bg-success">ISO 19785-3 Generated</span></div>
           <div class="mt-2 text-muted">You can now switch to the <b>"1:1 Authentication"</b> tab and verify your face!</div>
-          <div class="mt-3 pt-3 border-top">
-            <div class="fw-bold mb-1">Create login</div>
-            <p class="text-muted mb-2">Your identity is already saved. This step only creates the Keycloak login.</p>
-            <input id="in-login-password" type="password" placeholder="At least 8 characters" class="form-control font-monospace" autocomplete="new-password">
-            <div id="login-error" class="text-danger mt-1 d-none"></div>
-            <button type="button" id="btn-create-login" onclick="createLogin()" class="btn btn-primary btn-sm fw-semibold mt-2">Create login</button>
-            <div id="login-status" class="mt-2"></div>
-          </div>
+          <div class="mt-2 text-muted">Login is with this ID number and the face. There is no password.</div>
         `;
       } else {
         resDiv.className = 'alert alert-danger small mt-2';
@@ -1253,56 +1244,6 @@
     } catch (e) {
       resDiv.className = 'alert alert-danger small mt-2';
       resDiv.innerHTML = `<div>❌ Network Error: ${e.message}</div>`;
-    }
-  }
-
-  async function createLogin() {
-    const errorEl = document.getElementById('login-error');
-    const statusEl = document.getElementById('login-status');
-    const passwordEl = document.getElementById('in-login-password');
-    const password = passwordEl ? passwordEl.value : '';
-    if (!password || password.length < 8) {
-      if (errorEl) {
-        errorEl.textContent = 'Enter a password of at least 8 characters.';
-        errorEl.classList.remove('d-none');
-      }
-      return;
-    }
-    if (errorEl) {
-      errorEl.textContent = '';
-      errorEl.classList.add('d-none');
-    }
-    if (!enrolledCredentialUin) {
-      if (errorEl) {
-        errorEl.textContent = 'Enroll an identity before creating a login.';
-        errorEl.classList.remove('d-none');
-      }
-      return;
-    }
-
-    try {
-      const res = await fetch('/api/credentials', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          uin: enrolledCredentialUin,
-          password: password
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        if (statusEl) {
-          statusEl.innerHTML = `<div class="text-danger">❌ ${escapeHtml(data.detail || data.message || 'Could not create login')}</div>`;
-        }
-        return;
-      }
-      if (statusEl) {
-        statusEl.innerHTML = `<div>keycloakProvisioned: <span class="font-monospace fw-bold">${escapeHtml(String(data.keycloakProvisioned))}</span></div>`;
-      }
-    } catch (e) {
-      if (statusEl) {
-        statusEl.innerHTML = `<div class="text-danger">❌ Network Error: ${escapeHtml(e.message)}</div>`;
-      }
     }
   }
 

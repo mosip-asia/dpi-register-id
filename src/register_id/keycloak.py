@@ -83,8 +83,7 @@ class CitizenLoginLookup:
 class ProvisionResult(int):
     """Outcome of provision_citizen.
 
-    Stored as 0 or 1 so CredentialResponse.keycloakProvisioned can take the
-    object unchanged. Truth tests follow ok.
+    Stored as 0 or 1. Truth tests follow ok.
     """
 
     ok: bool

@@ -11,10 +11,9 @@ Staff and operator routes accept any one of these. The first match wins.
 | Caller | How they prove it | Role | Actor written to the audit log |
 |---|---|---|---|
 | Desk session | HttpOnly cookie set by `GET /api/desk/login/callback` | Keycloak realm role `officer` or `admin`. If both are present, the session is `admin`. | The Keycloak email, or `preferred_username` when email is absent |
-| Staff bearer (old) | `Authorization: Bearer` matching a token in the old Redis staff directory. The page no longer issues these; removal is a Phase 8 cleanup. | The directory role, `officer` or `admin` | The member email |
 | Operator token | `Authorization: Bearer` matching `REGISTER_ID_OPERATOR_TOKEN` | `REGISTER_ID_OPERATOR_ROLE`: `reader`, `officer`, or `admin` | The role name itself |
 
-A missing or unknown bearer, and a desk cookie that does not resolve, is 401. A known caller whose role is outside the route's set is 403. An empty `REGISTER_ID_OPERATOR_TOKEN` denies the bearer path. The role name is lowercased. `reader` cannot be stored in the staff directory and cannot sign in through the desk callback.
+A missing or unknown bearer, and a desk cookie that does not resolve, is 401. A known caller whose role is outside the route's set is 403. An empty `REGISTER_ID_OPERATOR_TOKEN` denies the bearer path. The role name is lowercased. `reader` exists only on the operator token and cannot sign in through the desk callback.
 
 A Keycloak realm role named `citizen` does not open the desk. The callback rejects it and does not set the desk cookie.
 
@@ -111,8 +110,7 @@ These do not check a role. Enrolment and password setup still require a single-u
 | `POST /api/checkLiveness` | None | Evaluates a liveness submission. |
 | `POST /api/attempts` | None | Records a camera or enrol failure that happened before a UIN existed. |
 | `POST /api/applications` | None | Saves a draft application. It does not enrol or write IDRepo. |
-| `POST /api/enroll` | Header `X-Enroll-Ticket` | Allocates the UIN and stores the identity. A used ticket is 409. The hourly cap is per ticket. The response includes `credentialTicket` and does not include `activityToken`. |
-| `POST /api/credentials` | Body `credentialTicket` from that enrolment, for that UIN | Sets the Keycloak password. The password is not stored in IDRepo. |
+| `POST /api/enroll` | Header `X-Enroll-Ticket` | Allocates the UIN and stores the identity. A used ticket is 409. The hourly cap is per ticket. The response includes `loginReady` (the Keycloak user for ID number + face login) and does not include `activityToken`. |
 | `POST /api/prove/lookup` | Body `uin` | Whether that registration number is in the registry. An unknown number returns `found: false` and the citizen not-found sentence. No name, email, or face, and no face check is recorded. |
 | `POST /api/authenticate` | The caller supplies the UIN and a face sample | 1:1 check. A locked UIN is 423. `activityToken` is returned only when the face matched. |
 | `GET /api/login/start` | None | Redirect to citizen Keycloak login. |

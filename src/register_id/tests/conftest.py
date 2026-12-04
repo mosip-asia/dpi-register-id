@@ -7,6 +7,29 @@ from register_id.enroll_limit import reset_enroll_limits
 TEST_ENROLL_TOKEN = "test-enroll-token"
 
 
+def desk_member(actor: str, role: str) -> dict:
+    """
+    A signed-in staff member, as after a Staff face login: a desk session with this role.
+
+    ``headers`` carries the desk session cookie. ``token`` is the session id, so a test can
+    check it never reaches the log.
+    """
+    import json
+    import secrets
+
+    from register_id import oidc
+
+    session_id = secrets.token_urlsafe(32)
+    record = {"subject": f"sub-{actor}", "email": actor, "role": role, "return_to": "/desk"}
+    oidc._STORE.set(f"desk-session:{session_id}", json.dumps(record), 3600)
+    return {
+        "email": actor,
+        "role": role,
+        "token": session_id,
+        "headers": {"Cookie": f"{oidc.DESK_SESSION_COOKIE_NAME}={session_id}"},
+    }
+
+
 def enroll_headers(token: str | None = None) -> dict[str, str]:
     """A fresh single-use ticket, unless the test passes one it wants to reuse."""
     from register_id.enroll_ticket import issue_ticket

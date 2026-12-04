@@ -243,20 +243,6 @@ class FaceLoginRequest(AuthRequest):
     attempt: str = Field(..., min_length=32, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
 
 
-class CredentialRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    uin: str = Field(..., min_length=4, description="Enrolled citizen UIN")
-    password: str = Field(..., min_length=8, description="Password chosen by the citizen")
-    credentialTicket: str = Field(..., min_length=8, description="Single-use ticket from the enrolment that allocated this UIN")
-
-
-class CredentialResponse(BaseModel):
-    status: str
-    uin: str
-    keycloakProvisioned: bool
-
-
 class ProveLookup(BaseModel):
     """Registration number typed on Which ID is yours?"""
 

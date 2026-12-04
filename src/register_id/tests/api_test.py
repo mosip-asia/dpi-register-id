@@ -413,49 +413,22 @@ def test_enroll_rejects_password_and_client_embedding():
     assert with_embedding.status_code == 422
 
 
-def test_api_credentials_issue_after_enroll():
-    # conftest points the shared Keycloak client at no Keycloak, as in CI.
-    uin = "9876-5432-1400"
-    password = "CitizenChosenPass9"
-    image = _data_url(b"credential-portrait-bytes")
-
-    short = client.post("/api/credentials", json={"uin": uin, "password": "short"})
-    assert short.status_code == 422
-
-    missing = client.post(
-        "/api/credentials",
-        json={"uin": "9876-5432-1499", "password": password, "credentialTicket": "not-the-enrol-ticket"},
-    )
-    assert missing.status_code == 401
-
+def test_password_setup_is_gone_and_enrol_gives_no_password_ticket():
+    """Everyone logs in with ID number + face, so the old password step is removed."""
     enroll_res = client.post(
         "/api/enroll",
         headers=enroll_headers(),
         json={
-            "fullName": "Credential Citizen",
-            "email": "credential@citizen.asia",
-            "faceImage": image,
+            "fullName": "Face Only Citizen",
+            "email": "face.only@citizen.asia",
+            "faceImage": _data_url(b"face-only-portrait-bytes"),
             "consent": _consent(),
         },
     )
     assert enroll_res.status_code == 200
-    assert "keycloakProvisioned" not in enroll_res.json()
-    uin = enroll_res.json()["uin"]
-
-    issued = client.post(
-        "/api/credentials",
-        json={
-            "uin": uin,
-            "password": password,
-            "credentialTicket": enroll_res.json()["credentialTicket"],
-        },
-    )
-    assert issued.status_code == 502
-    assert "Keycloak did not store the login" in issued.json()["detail"]
-
-    stored = IDRepoClient(enable_inprocess_fallback=True).get_identity(uin)
-    assert stored is not None
-    assert password not in json.dumps(stored)
+    assert "credentialTicket" not in enroll_res.json()
+    gone = client.post("/api/credentials", json={"uin": enroll_res.json()["uin"], "password": "CitizenChosenPass9"})
+    assert gone.status_code in (404, 405)
 
 
 def _enroll_body(uin: str, *, accepted: bool = True) -> dict:

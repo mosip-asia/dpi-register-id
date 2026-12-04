@@ -13,7 +13,7 @@ from register_id.audit import list_events
 from register_id.face_descriptor import FACE_DESCRIPTOR_ENGINE
 from register_id.idrepo_client import IDRepoClient
 from register_id.reasons import citizen_message
-from register_id.staff import add_member
+from register_id.tests.conftest import desk_member
 
 client = TestClient(app)
 
@@ -249,8 +249,8 @@ def test_not_me_is_visible_to_the_officer_without_an_ip_for_the_citizen(isolated
     assert "source" not in reported_rows[0]
     assert body["checkId"] in activity["disputes"]
 
-    officer = add_member("Desk Officer", "officer.action@register.test", "officer")
-    reports = client.get("/api/reports", headers=_headers(officer["token"]))
+    officer = desk_member("officer.action@register.test", "officer")
+    reports = client.get("/api/reports", headers=officer["headers"])
     assert reports.status_code == 200, reports.text
     visible = [row for row in reports.json() if row.get("checkId") == body["checkId"]]
     assert visible
@@ -263,15 +263,15 @@ def test_not_me_is_visible_to_the_officer_without_an_ip_for_the_citizen(isolated
 def test_lock_blocks_authenticate_with_the_citizen_sentence(isolated):
     base = _descriptor(51)
     uin = _enroll_descriptor("checked@citizen.asia", [base])
-    officer = add_member("Lock Officer", "officer.lock@register.test", "officer")
+    officer = desk_member("officer.lock@register.test", "officer")
     locked = client.post(
         f"/api/citizens/{uin}/lock",
-        headers=_headers(officer["token"]),
+        headers=officer["headers"],
         json={"locked": True, "reason": "Desk hold after a review"},
     )
     assert locked.status_code == 200, locked.text
     assert locked.json()["locked"] is True
-    reread = client.get(f"/api/citizens/{uin}", headers=_headers(officer["token"]))
+    reread = client.get(f"/api/citizens/{uin}", headers=officer["headers"])
     assert reread.status_code == 200
     assert reread.json()["locked"] is True
 
@@ -296,13 +296,13 @@ def test_lock_blocks_authenticate_with_the_citizen_sentence(isolated):
 
 
 def test_audit_uin_query_keeps_one_citizen(isolated):
-    officer = add_member("Audit Officer", "officer.audit@register.test", "officer")
+    officer = desk_member("officer.audit@register.test", "officer")
     first = _enroll_descriptor("first@citizen.asia", [_descriptor(61)])
     second = _enroll_descriptor("second@citizen.asia", [_descriptor(62)])
 
     filtered = client.get(
         "/api/audit",
-        headers=_headers(officer["token"]),
+        headers=officer["headers"],
         params={"uin": first},
     )
     assert filtered.status_code == 200, filtered.text

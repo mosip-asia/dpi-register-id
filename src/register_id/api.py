@@ -38,11 +38,10 @@ from register_id.enroll_limit import (
     record_enroll_success,
 )
 from register_id.enroll_ticket import (
-    consume_for_credentials,
+    mark_consumed,
     get_ticket,
     issue_ticket,
     remember_allocation,
-    take_credential,
     ticket_ttl,
 )
 from register_id.identity_schema import build_identity
@@ -86,8 +85,6 @@ from register_id.models import (
     CaptureAttempt,
     CitizenLock,
     CitizenSummary,
-    CredentialRequest,
-    CredentialResponse,
     DemographicsUpdate,
     EnrollRequest,
     FaceChallenge,
@@ -1459,7 +1456,7 @@ def enroll_citizen_endpoint(req: EnrollRequest, request: Request):
         )
 
     payload["loginReady"] = _face_login_user(uin, req)
-    payload["credentialTicket"] = consume_for_credentials(attempt)
+    mark_consumed(attempt)
     return payload
 
 
@@ -1516,51 +1513,6 @@ def create_application_endpoint(request: Request, payload: Any = Body(...)) -> A
         request=request,
     )
     return created
-
-
-@router.post("/credentials", response_model=CredentialResponse)
-def issue_credentials_endpoint(req: CredentialRequest):
-    """
-    Set the Keycloak password for the UIN this enrolment ticket allocated.
-
-    The password is sent only to Keycloak. It is never written to IDRepo.
-    A ticket from a different enrolment, or a second use of the same ticket, is rejected.
-    """
-    if not take_credential(req.credentialTicket, req.uin):
-        raise HTTPException(
-            status_code=401,
-            detail="Password setup requires the ticket from the enrolment that created this UIN.",
-        )
-    idrepo = get_idrepo_client()
-    citizen = idrepo.get_identity(req.uin)
-    if not citizen:
-        raise HTTPException(status_code=404, detail=f"Citizen UIN '{req.uin}' not found in IDRepo.")
-
-    keycloak = get_keycloak_client()
-    result = keycloak.provision_citizen(
-        uin=req.uin,
-        full_name=citizen.get("full_name") or "",
-        email=citizen.get("email") or "",
-        password=req.password,
-    )
-    if not result.ok:
-        if result.detail == "account already exists":
-            _audit("credential", "citizen", req.uin, "failure", "keycloak account already exists")
-            raise HTTPException(status_code=409, detail="An account for this UIN already exists.")
-        _audit("credential", "citizen", req.uin, "failure", "keycloak did not store the login")
-        status = 503 if getattr(result, "retryable", False) else 502
-        headers = {"Retry-After": "30"} if status == 503 else None
-        raise HTTPException(
-            status_code=status,
-            detail="Keycloak did not store the login.",
-            headers=headers,
-        )
-    _audit("credential", "citizen", req.uin, "success", "keycloak user ready")
-    return CredentialResponse(
-        status="SUCCESS",
-        uin=req.uin,
-        keycloakProvisioned=True,
-    )
 
 
 _NO_DESCRIPTOR_TEMPLATE = (
