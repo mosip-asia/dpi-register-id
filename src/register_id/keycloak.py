@@ -416,6 +416,32 @@ class KeycloakBridgeClient:
         staff.sort(key=lambda row: (row["role"] != "admin", row["name"].casefold(), row["uin"]))
         return staff
 
+    def staff_role(self, uin: str) -> str | None:
+        """ "admin", "officer", or "" for the login user with this UIN. None: Keycloak not reachable."""
+        realm_url = self._realm_url()
+        admin_token = self.get_admin_token() if realm_url else None
+        if not admin_token:
+            return None
+        headers = _auth_headers(admin_token)
+        try:
+            res = _keycloak_call(
+                "get",
+                f"{realm_url}/users",
+                idempotent=True,
+                params={"username": uin, "exact": "true"},
+                headers=headers,
+            )
+            if res.status_code != 200:
+                return None
+            user = _exact_user(res.json(), uin)
+            if user is None or not user.get("id"):
+                return ""
+            names = self._realm_role_names(realm_url, user["id"], headers)
+        except (requests.RequestException, ValueError):
+            logger.error("Keycloak staff role lookup failed")
+            return None
+        return None if names is None else _staff_role(names)
+
     def set_staff_role(self, uin: str, role: str | None) -> str:
         """
         Give this UIN exactly one staff role, or none when role is None.

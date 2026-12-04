@@ -214,6 +214,9 @@ try:
     held = {x["name"] for x in requests.get(f"{KC}/admin/realms/mosip/users/{other_id}/role-mappings/realm", headers=H, timeout=10).json()}
     step("Save role switches officer to admin in Keycloak", r.status_code == 200 and "admin" in held and "officer" not in held,
          f"HTTP {r.status_code} roles={sorted(held & {'officer', 'admin'})}")
+    r = officer.post(f"{APP}/api/citizens/{other_uin}/login-disabled", timeout=30,
+                     json={"disabled": True, "reason": "Disable login after a desk review"})
+    step("an officer cannot turn off an admin's login", r.status_code == 403, f"HTTP {r.status_code}")
     r = admin.request("DELETE", f"{APP}/api/staff/{other_uin}", json=why, timeout=30)
     held = {x["name"] for x in requests.get(f"{KC}/admin/realms/mosip/users/{other_id}/role-mappings/realm", headers=H, timeout=10).json()}
     step("Remove takes both roles away", r.status_code == 200 and not held & {"officer", "admin"}, f"HTTP {r.status_code}")
@@ -244,12 +247,16 @@ try:
                    json={"disabled": False, "reason": "Turn login back on after review"})
     v = face_code(other_uin, second_face)
     step("Login on again: the face gets a code", r.status_code == 200 and bool(v.get("loginCode")), f"HTTP {r.status_code}")
+    r = admin.post(f"{APP}/api/citizens/{uin}/login-disabled", timeout=30,
+                   json={"disabled": True, "reason": "Disable login after a desk review"})
+    step("an admin cannot turn off their own login", r.status_code == 409, f"HTTP {r.status_code}")
     r = admin.post(f"{APP}/api/citizens/{other_uin}/delete-face", timeout=60,
                    json={"reason": "Remove a face that is no longer valid"})
     v = face_code(other_uin, second_face)
     details = admin.get(f"{APP}/api/citizens/{other_uin}", timeout=30).json()
     step("Delete face: the same face no longer matches, the record stays", r.status_code == 200
-         and not v.get("isFaceMatch") and details.get("fullName") == "Second Officer Corrected",
+         and "isFaceMatch" in v and not v["isFaceMatch"] and not v.get("loginCode")
+         and details.get("fullName") == "Second Officer Corrected",
          f"HTTP {r.status_code} match={v.get('isFaceMatch')}")
 finally:
     requests.delete(role_url, headers=H, json=[mosip_roles["officer"], mosip_roles["admin"]], timeout=10)

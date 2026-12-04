@@ -188,13 +188,22 @@ def _require_operator(
     allowed: frozenset[str],
     request: Request | None = None,
 ) -> str:
+    return _operator(authorization, allowed, request)[0]
+
+
+def _operator(
+    authorization: str | None,
+    allowed: frozenset[str],
+    request: Request | None = None,
+) -> tuple[str, str]:
+    """The signed-in actor and their role, or 401/403."""
     desk_session_id = None
     if request is not None:
         desk_session_id = request.cookies.get(DESK_SESSION_COOKIE_NAME)
     decision = authorize(authorization, allowed, desk_session_id=desk_session_id)
     if not decision.ok or decision.role is None or not decision.actor:
         raise HTTPException(status_code=decision.status_code or 401, detail=decision.reason)
-    return decision.actor
+    return decision.actor, decision.role
 
 
 _ENROLL_RATE_DETAIL = "Enrollment rate limit exceeded."
@@ -778,8 +787,9 @@ def set_citizen_login_disabled(
     request: Request,
     authorization: str | None = Header(default=None),
 ):
-    actor = _require_operator(authorization, CORRECT_ROLES, request)
+    actor, actor_role = _operator(authorization, CORRECT_ROLES, request)
     event_name = "login_off" if body.disabled else "login_on"
+    _guard_staff_target(actor, actor_role, uin, "login", body.reason, event_name, request)
     idrepo = get_idrepo_client()
     citizen = idrepo.get_identity(uin, include_biometrics=False)
     if not citizen:
@@ -832,7 +842,8 @@ def delete_citizen_face(
     request: Request,
     authorization: str | None = Header(default=None),
 ):
-    actor = _require_operator(authorization, ADMIN_ROLES, request)
+    actor, actor_role = _operator(authorization, ADMIN_ROLES, request)
+    _guard_staff_target(actor, actor_role, uin, "delete_face", body.reason, "face_removed", request)
     idrepo = get_idrepo_client()
     saved = idrepo.delete_face(uin)
     if not saved:
@@ -910,6 +921,26 @@ def _staff_uin(uin: str) -> str:
     if not cleaned.isdigit() or not 6 <= len(cleaned) <= 32:
         raise HTTPException(status_code=422, detail="Type the ID number (digits only).")
     return cleaned
+
+
+def _guard_staff_target(actor: str, actor_role: str, uin: str, action: str, reason: str, event: str,
+                        request: Request) -> None:
+    """
+    Staff are citizens too. Nobody may turn off their own login or remove their own face,
+    and only an admin may turn off an officer's or an admin's login.
+    """
+    if uin == actor:
+        _mutation(actor, uin, "failure", "own account", action, reason, event_name=event, request=request)
+        raise HTTPException(status_code=409, detail="You cannot do this to your own account. Ask an admin.")
+    if actor_role == "admin":
+        return
+    role = get_keycloak_client().staff_role(uin)
+    if role is None:
+        _mutation(actor, uin, "failure", "keycloak unavailable", action, reason, event_name=event, request=request)
+        raise HTTPException(status_code=503, detail=_STAFF_KEYCLOAK_DOWN)
+    if role:
+        _mutation(actor, uin, "failure", f"target is {role}", action, reason, event_name=event, request=request)
+        raise HTTPException(status_code=403, detail="This person is staff. Only an admin can change their login.")
 
 
 def _set_staff_role(actor: str, uin: str, role: str | None, reason: str, action: str, request: Request) -> None:
@@ -1331,6 +1362,9 @@ def _enroll_with_descriptors(
             f"{record_status} stored; {len(descriptors)} {FACE_DESCRIPTOR_ENGINE} templates; "
             f"{_consent_note(req)}; {mail.detail}"
         )[:240],
+        # Permanent: the Desk lists citizens from these rows (the real IDRepo has no list),
+        # and the consent note is the record of what the person agreed to.
+        retention="permanent",
         event_name="enroll",
         session_id=_enroll_session(req),
         request=request,

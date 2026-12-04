@@ -43,18 +43,18 @@ Reads omit face bytes, embeddings, and CBEFF.
 
 | Method and path | Roles | What it does |
 |---|---|---|
-| `GET /api/citizens` | reader, officer, admin | Recent identities. `q` matches UIN, name, or email, and a miss is tried as an exact UIN. |
-| `GET /api/citizens/{uin}` | reader, officer, admin | Name, email, status, login flag, lock flag. |
+| `GET /api/citizens` | reader, officer, admin | Recent identities. On the real IDRepo (no list call) these are the 50 newest UINs enrolled through this app, from the permanent enrol log. `q` matches UIN, name, or email, and a miss is tried as an exact UIN. |
+| `GET /api/citizens/{uin}` | reader, officer, admin | Name, email, status, login flag (from Keycloak), lock flag. |
 | `GET /api/citizens/{uin}/checks` | reader, officer, admin | Authenticate events for that UIN. |
 | `GET /api/audit` | reader, officer, admin | Audit rows. Optional filters: `uin`, `appCode`, `sessionId`, `date` (`YYYY-MM-DD`), `limit`. |
 | `GET /api/desk/session` | reader, officer, admin | `{ role, actor }` for the desk cookie or bearer. |
 | `POST /api/citizens/{uin}/demographics` | officer, admin | Set name and email. Body includes `reason`. |
-| `POST /api/citizens/{uin}/login-disabled` | officer, admin | Turn Keycloak login and the registry flag on or off. Body includes `reason`. |
+| `POST /api/citizens/{uin}/login-disabled` | officer, admin | Turn the Keycloak login on or off (the real IDRepo has no login field). Body includes `reason`. 409 for your own UIN. Only an admin may change an officer's or admin's login (403). |
 | `POST /api/citizens/{uin}/lock` | officer, admin | Lock or unlock the UIN. Body includes `reason`. |
 | `GET /api/reports` | officer, admin | "Not me" reports, oldest first. |
 | `POST /api/reports/{check_id}/open` | officer, admin | Record that this check was opened. |
 | `POST /api/reports/{check_id}/checked` | officer, admin | Record a review note. Body includes `reason`. |
-| `POST /api/citizens/{uin}/delete-face` | admin | Remove the saved face. Body includes `reason`. |
+| `POST /api/citizens/{uin}/delete-face` | admin | Replace the saved face with a blank image and no match vectors (the real IDRepo has no biometric delete). Body includes `reason`. 409 for your own UIN. |
 | `GET /api/checks` | admin | Authenticate events for every citizen. `limit` is 1 to 500, default 100. |
 | `GET /api/staff` | admin | Keycloak users whose username is their UIN and who hold `officer` or `admin`: `uin`, `name`, `role`. 503 when Keycloak cannot be asked. |
 | `POST /api/staff` | admin | Body `uin`, `role`, `reason`. Gives that realm role and removes the other. 404 when the UIN has no enabled login user. 409 for your own UIN. |

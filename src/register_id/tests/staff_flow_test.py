@@ -39,6 +39,7 @@ def isolated(monkeypatch: pytest.MonkeyPatch, tmp_path):
     # Keycloak holds the login on/off switch.
     monkeypatch.setattr("register_id.keycloak.KeycloakBridgeClient.set_login_enabled", set_login_enabled)
     monkeypatch.setattr("register_id.keycloak.KeycloakBridgeClient.login_enabled", lambda self, uin: logins.get(uin))
+    monkeypatch.setattr("register_id.keycloak.KeycloakBridgeClient.staff_role", lambda self, uin: "")
     local = IDRepoClient(base_url="http://127.0.0.1:9", enable_inprocess_fallback=True)
     monkeypatch.setattr("register_id.api.get_idrepo_client", lambda: local)
     return tmp_path
@@ -482,3 +483,34 @@ def test_citizen_activity_token_can_dispute_only_their_check(isolated):
     assert disputes[-1]["reason"] == "I did not stand at that desk"
     assert disputes[-1]["checkId"] == matched["checkId"]
     assert disputes[-1]["actor"] == "citizen"
+
+
+def test_staff_cannot_lock_out_themselves_or_other_staff(isolated, monkeypatch):
+    """Staff are citizens with a role: the Desk must not turn off a staff login or face by mistake."""
+    staff_uin = _enroll("Admin Person", "admin.person@citizen.asia")
+    citizen = _enroll("Plain Citizen", "plain@citizen.asia")
+    monkeypatch.setattr(
+        "register_id.keycloak.KeycloakBridgeClient.staff_role",
+        lambda self, uin: "admin" if uin == staff_uin else "",
+    )
+    off = {"disabled": True, "reason": "Disable login after a desk review"}
+
+    def as_actor(actor, role):
+        monkeypatch.setattr(
+            "register_id.api.authorize",
+            lambda *args, **kwargs: RoleDecision(True, role=role, actor=actor),
+        )
+
+    as_actor("officer-uin-1", "officer")
+    blocked = client.post(f"/api/citizens/{staff_uin}/login-disabled", json=off)
+    assert blocked.status_code == 403
+    assert client.post(f"/api/citizens/{citizen}/login-disabled", json=off).status_code == 200
+
+    as_actor(staff_uin, "admin")
+    own = client.post(f"/api/citizens/{staff_uin}/login-disabled", json=off)
+    assert own.status_code == 409
+    own_face = client.post(f"/api/citizens/{staff_uin}/delete-face", json={"reason": "Remove a face that is no longer valid"})
+    assert own_face.status_code == 409
+
+    as_actor("another-admin", "admin")
+    assert client.post(f"/api/citizens/{staff_uin}/login-disabled", json=off).status_code == 200
