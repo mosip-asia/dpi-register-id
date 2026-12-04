@@ -72,7 +72,8 @@ keycloak:
   oidcClientId: ""
   ## https://register.<domain>/api/login/callback
   redirectUri: ""
-  ## https://register.<domain>/api/desk/login/callback — derived from redirectUri when empty
+  ## https://register.<domain>/api/desk/login/callback — derived from redirectUri when empty.
+  ## Staff log in here with ID number + face. It must be a redirect URI of oidcClientId.
   deskRedirectUri: ""
 
 ## Mail. Required. Use off to leave the container value empty, which skips sending.
@@ -92,7 +93,10 @@ smtp:
 ## REDIS_URL, APPLICATION_STORE_KEY, DJANGO_SECRET_KEY,
 ## IDREPO_CLIENT_SECRET, KEYCLOAK_ADMIN_CLIENT_SECRET,
 ## KEYCLOAK_OIDC_CLIENT_SECRET, REGISTER_ID_OPERATOR_TOKEN,
-## EMAIL_PASSWORD, SMTP_PASSWORD
+## EMAIL_PASSWORD, SMTP_PASSWORD,
+## FACE_LOGIN_REDEEM_SECRET (shared with the Keycloak face-login plug-in's
+## "Redeem secret"; Keycloak sends it when it redeems a face-login code. Required
+## and non-empty for face login.)
 existingSecret: ""
 
 ## Extra environment entries, each {name, value} or {name, valueFrom}.
