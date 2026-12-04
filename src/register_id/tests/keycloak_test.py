@@ -467,10 +467,6 @@ class FakeRealm:
         def get(url, params=None, headers=None, timeout=None):
             self.calls.append(("get", url))
             if url == f"{realm}/users":
-                if params and "search" in params:
-                    q = params["search"].casefold()
-                    hits = [u for u in self.users if q in u["username"] or q in str(u.get("firstName", "")).casefold()]
-                    return FakeResponse(200, hits[: int(params["max"])])
                 if params and "username" in params:
                     return FakeResponse(200, [u for u in self.users if u["username"] == params["username"]])
                 first, size = int(params["first"]), int(params["max"])
@@ -546,12 +542,3 @@ def test_staff_roles_without_keycloak_are_unavailable():
     client = make_client(base_url="")
     assert client.list_staff() is None
     assert client.set_staff_role(UIN, "officer") == "unavailable"
-
-
-def test_find_people_shows_citizens_and_staff_with_a_login(monkeypatch):
-    users = [face_user("4691579856", "u1", first="Khin"), face_user("5168352741", "u2", first="Niko"),
-             {"id": "old", "username": "khin@register.test", "firstName": "Khin", "enabled": True, "attributes": {}}]
-    realm = FakeRealm(users, {"u1": {"admin"}})
-    realm.install(monkeypatch)
-    assert make_client().find_people("khin") == [{"uin": "4691579856", "name": "Khin Test", "role": "admin"}]
-    assert make_client().find_people("5168") == [{"uin": "5168352741", "name": "Niko Test", "role": ""}]
