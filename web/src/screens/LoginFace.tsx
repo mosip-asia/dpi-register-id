@@ -131,7 +131,11 @@ export function LoginFace() {
   const missing = !attempt || !returnTo;
 
   return (
-    <Frame kicker="Sign in" title="Confirm it is you">
+    <Frame
+      kicker="Sign in"
+      title="Log in with your face"
+      lede={challenge ? "Look at the camera and follow the steps." : "Type your ID number, then look at the camera."}
+    >
       <div className="stack">
         {missing ? (
           <p className="note" role="alert">
