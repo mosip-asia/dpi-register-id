@@ -120,7 +120,7 @@ if [ "$ME_CODE" != "401" ]; then
 fi
 START_HEADERS=$(curl -s -o /dev/null -D - --max-time 10 "${BASE_URL}/api/login/start?return=/id")
 START_CODE=$(echo "$START_HEADERS" | head -n 1 | awk '{print $2}')
-START_LOCATION=$(echo "$START_HEADERS" | grep -i '^location:' | head -n 1 | tr -d '')
+START_LOCATION=$(echo "$START_HEADERS" | grep -i '^location:' | head -n 1 | tr -d '\r')
 if [ "$START_CODE" != "302" ] || ! echo "$START_LOCATION" | grep -q "/protocol/openid-connect/auth"   || ! echo "$START_LOCATION" | grep -q "prompt=login"; then
   log_fail "/api/login/start did not send the browser to Keycloak with prompt=login (HTTP ${START_CODE})"
   exit 1
