@@ -224,7 +224,7 @@ MSYS_NO_PATHCONV=1 docker exec register-id-postgres psql -U postgres -d mosip_id
 | 6 | my settings ignored | `application-default.properties` outranks extra files | every local setting passed as `-D` |
 | 7 | `MalformedURLException …8000mosip-cbeff.xsd` | missing trailing `/` | `mosip.kernel.xsdstorage-uri=http://config-files:8000/` |
 | 8 | health DOWN, password failed for `idrepouser` | no databases | step 4 |
-| 9 | `401 KER-ATH-401`, `Cannot obtain jwks …/auth/realms/mosip` | MOSIP expects `/auth`; local Keycloak 24 has none | issuer settings in `local.properties` |
+| 9 | `401 KER-ATH-401`, `Cannot obtain jwks …/auth/realms/mosip` | MOSIP expects `/auth`. Local Keycloak 16.1.1 serves under `/auth`, as on the Kit | issuer settings in `local.properties` |
 | 10 | `500 NullPointerException validateAudience` | token without `aud` | step 6 (audience mapper) |
 | 11 | `IDR-IDC-002 DateTimeParseException` | **register-id bug**: `requesttime` format | fixed in register-id |
 | 12 | `IDR-IDC-004 Self cached auth token is null` | IDRepo has no own client | step 6 (`mosip-idrepo-client`) |
@@ -300,11 +300,14 @@ because MinIO images are no longer on Docker Hub).
    whether a face is stored, and `MOCK IDRepo: … not found`.
 5. Stop the real one (`docker stop idrepo-real`) and try to enrol: the portal now **fails** (503). With the mock it would not.
    Start it again with `docker start idrepo-real` (≈ 2 min).
+6. Face login through Keycloak: `uv run python tools/real-idrepo/15-test-face-login.py .env`. It enrols a
+   test citizen (enrol makes its Keycloak user, with no email or password), opens My ID with UIN + face, logs out, and checks the face
+   is asked again. Every line must start with `OK`.
 
 ### What does not work yet on the real one
 
 Officer desk list, update (name/email/login flag) and delete-face use mock-only paths (FINDINGS bugs 6–8).
-Email is off locally. Citizen sign-in redirect is broken locally (`/auth` path, unrelated to IDRepo).
+Email is off locally.
 
 **Stop the real stack (frees ~3.4 GB)** – switch register-id back to the mock first:
 

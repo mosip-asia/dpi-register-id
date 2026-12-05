@@ -117,7 +117,7 @@ spec:
             - name: SMTP_STARTTLS
               value: {{ required "smtp.starttls is required" .Values.smtp.starttls | quote }}
             {{- $secretName := required "existingSecret is required" .Values.existingSecret }}
-            {{- range $key := list "REDIS_URL" "APPLICATION_STORE_KEY" "DJANGO_SECRET_KEY" "IDREPO_CLIENT_SECRET" "KEYCLOAK_ADMIN_CLIENT_SECRET" "KEYCLOAK_OIDC_CLIENT_SECRET" "REGISTER_ID_OPERATOR_TOKEN" "EMAIL_PASSWORD" "SMTP_PASSWORD" }}
+            {{- range $key := list "REDIS_URL" "APPLICATION_STORE_KEY" "DJANGO_SECRET_KEY" "IDREPO_CLIENT_SECRET" "KEYCLOAK_ADMIN_CLIENT_SECRET" "KEYCLOAK_OIDC_CLIENT_SECRET" "REGISTER_ID_OPERATOR_TOKEN" "EMAIL_PASSWORD" "SMTP_PASSWORD" "FACE_LOGIN_REDEEM_SECRET" }}
             - name: {{ $key }}
               valueFrom:
                 secretKeyRef:

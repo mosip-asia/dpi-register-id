@@ -311,6 +311,44 @@ def get_identity_by_uin(uin: str, includeBiometrics: bool = False):
     }
 
 
+@idrepo_app.patch("/idrepository/v1/identity/")
+@idrepo_app.patch("/idrepository/v1/identity")
+def update_identity_mosip(payload: dict):
+    """
+    MOSIP IDRepo 1.2 update: the UIN is in request.identity, and only the fields sent change.
+
+    A new individualBiometrics document replaces the face. register-id sends one only to
+    remove a face, so this mock drops the face, CBEFF and templates.
+    """
+    req = payload.get("request") or {}
+    identity = req.get("identity") or {}
+    uin = str(identity.get("UIN") or "")
+    current = storage.get_identity(uin) if uin else None
+    if current is None:
+        return {
+            "id": "mosip.id.update",
+            "version": "v1",
+            "responsetime": _now_iso(),
+            "response": None,
+            "errors": [{"errorCode": "IDR-IDC-007", "message": "No Record(s) found"}],
+        }
+    if "fullName" in identity or "email" in identity:
+        full_name = _full_name_value(identity.get("fullName")) or current.get("full_name") or ""
+        email = identity["email"] if "email" in identity else current.get("email")
+        if not storage.update_demographics(uin=uin, full_name=full_name, email=email):
+            raise HTTPException(status_code=500, detail="Failed to update demographics")
+    if any(doc.get("category") == "individualBiometrics" for doc in req.get("documents") or []):
+        storage.delete_face(uin)
+    return {
+        "id": "mosip.id.update",
+        "version": "v1",
+        "responsetime": _now_iso(),
+        "metadata": None,
+        "response": {"status": "ACTIVATED", "entity": "identity"},
+        "errors": None,
+    }
+
+
 @idrepo_app.patch("/idrepository/v1/identity/uin/{uin}")
 @idrepo_app.post("/idrepository/v1/identity/uin/{uin}")
 def update_identity(uin: str, payload: dict):

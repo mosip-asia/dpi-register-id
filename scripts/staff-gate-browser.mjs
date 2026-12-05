@@ -11,7 +11,7 @@ import { join } from "node:path";
 const web = (process.env.REGISTER_ID_WEB ?? "http://127.0.0.1:5173").replace(/\/$/, "");
 const chromeBin =
   process.env.CHROME_BIN ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const roleNotice = "This account needs the officer or admin role in Keycloak.";
+const roleNotice = "This ID has no officer or admin role yet. An admin gives it in Keycloak.";
 
 const failures = [];
 
@@ -122,7 +122,7 @@ async function runCases(page) {
   note("role notice is shown", role, role ? "" : await bodySnippet(page));
 
   await open(page, `${web}/staff?notice=nope`);
-  const button = await waitForText(page, "Continue to Keycloak");
+  const button = await waitForText(page, "Sign in with your ID number and face");
   const leaked = await evaluate(page, `document.body.innerText.includes(${JSON.stringify(roleNotice)})`);
   note("unknown notice is ignored", button && leaked === false, leaked ? "role sentence rendered" : "");
 }

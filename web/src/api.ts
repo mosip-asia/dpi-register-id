@@ -308,6 +308,49 @@ export function verifyFace(input: { uin: string; probeDescriptor: number[]; live
   return postJson<VerifyResult>("/api/authenticate", input);
 }
 
+export type FaceLoginResult = VerifyResult & {
+  loginCode?: string | null;
+  citizen?: { uin?: string };
+};
+
+export function loginWithFace(input: {
+  uin: string;
+  attempt: string;
+  probeDescriptor: number[];
+  liveness: LivenessReport;
+}) {
+  return postJson<FaceLoginResult>("/api/login/face", input);
+}
+
+export async function faceLoginTarget(returnTo: string) {
+  const response = await fetch(`/api/login/face/target?return=${encodeURIComponent(returnTo)}`);
+  if (!response.ok) throw await readError(response);
+  return response.json() as Promise<{ ok: boolean }>;
+}
+
+export type CitizenLogin = { subject: string; uin?: string };
+
+export async function loginSession(): Promise<CitizenLogin | null> {
+  const response = await fetch("/api/login/session");
+  if (response.status === 401) return null;
+  if (!response.ok) throw await readError(response);
+  return response.json() as Promise<CitizenLogin>;
+}
+
+/** The signed-in citizen's own record. uin is null for an account with no ID number. */
+export type MyDetails = { uin: string | null; details: Record<string, string> | null };
+
+export async function myDetails(): Promise<MyDetails | null> {
+  const response = await fetch("/api/me", { cache: "no-store" });
+  if (response.status === 401) return null;
+  if (!response.ok) throw await readError(response);
+  return response.json() as Promise<MyDetails>;
+}
+
+export async function loginLogout() {
+  await fetch("/api/login/logout", { method: "POST" });
+}
+
 export type ApplicationReason = "no-camera" | "camera-quality";
 
 export type ApplicationDraft = {
@@ -366,6 +409,8 @@ export type IdentityCheck = {
   reasonCode?: string | null;
   officerText?: string;
   source?: string;
+  /** Face checks: "login" (My ID or Staff login) or "prove" (a service check). */
+  via?: string;
 };
 
 export type AuditQuery = {
@@ -395,14 +440,12 @@ export type LockState = {
   locked: boolean;
 };
 
+/** An officer or admin: a Keycloak user whose username is their ID number. */
 export type StaffMember = {
-  id: string;
+  uin: string;
   name: string;
-  email: string;
   role: string;
 };
-
-export type StaffCreated = StaffMember & { token?: string };
 
 export type ActivityReport = {
   uin?: string;
@@ -504,6 +547,8 @@ function readCheck(value: unknown): IdentityCheck | null {
   const officerText = readText(row.officerText);
   const source = readText(row.source) ?? readText(row.ip);
   const when = readWhen(row.time ?? row.timestamp ?? row.when);
+  const via = readText(row.via);
+  if (via) check.via = via;
   if (checkId) check.checkId = checkId;
   if (eventId) check.eventId = eventId;
   if (uin) check.uin = uin;
@@ -562,12 +607,11 @@ function readReportAction(checkId: string, body: unknown): ReportAction {
 function readStaff(value: unknown): StaffMember | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
-  const id = readText(row.id) ?? (typeof row.id === "number" ? String(row.id) : null);
-  if (!id) return null;
+  const uin = readText(row.uin);
+  if (!uin) return null;
   return {
-    id,
+    uin,
     name: readText(row.name) ?? "",
-    email: readText(row.email) ?? "",
     role: readText(row.role) ?? "",
   };
 }
@@ -685,33 +729,30 @@ export async function listStaff(token?: string | null) {
   return readRows(body).map(readStaff).filter((row): row is StaffMember => row !== null);
 }
 
-export async function addStaff(
-  input: { name: string; email: string; role: "officer" | "admin"; reason: string },
+/** Give an ID number the officer or admin role in Keycloak. */
+export function giveStaffRole(
+  input: { uin: string; role: "officer" | "admin"; reason: string },
   token?: string | null,
 ) {
-  const body = await postJson<unknown>("/api/staff", input, deskAuth(token));
-  const member = readStaff(body);
-  const issued =
-    body && typeof body === "object" ? readText((body as { token?: unknown }).token) : null;
-  if (!member) throw new ApiError(502, "The staff record was not returned.");
-  return issued ? { ...member, token: issued } : member;
+  return postJson<unknown>("/api/staff", input, deskAuth(token));
 }
 
-export function removeStaff(id: string, reason: string, token?: string | null) {
+/** Take away officer and admin. The person stays a citizen. */
+export function removeStaff(uin: string, reason: string, token?: string | null) {
   return requestJson<unknown>(
     "DELETE",
-    `/api/staff/${encodeURIComponent(id)}`,
+    `/api/staff/${encodeURIComponent(uin)}`,
     { reason },
     deskAuth(token),
   );
 }
 
 export function setStaffRole(
-  id: string,
+  uin: string,
   input: { role: "officer" | "admin"; reason: string },
   token?: string | null,
 ) {
-  return postJson<unknown>(`/api/staff/${encodeURIComponent(id)}/role`, input, deskAuth(token));
+  return postJson<unknown>(`/api/staff/${encodeURIComponent(uin)}/role`, input, deskAuth(token));
 }
 
 export async function listChecks(token?: string | null) {

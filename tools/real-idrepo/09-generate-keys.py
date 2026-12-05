@@ -16,7 +16,7 @@ import requests
 
 secret = os.environ["IDREPO_AUTH_SECRET"]
 token = requests.post(
-    "http://keycloak:8080/realms/mosip/protocol/openid-connect/token",
+    "http://keycloak:8080/auth/realms/mosip/protocol/openid-connect/token",
     data={"grant_type": "client_credentials", "client_id": "mosip-idrepo-client", "client_secret": secret},
     timeout=15,
 ).json()["access_token"]

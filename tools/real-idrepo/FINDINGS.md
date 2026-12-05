@@ -78,9 +78,9 @@ Keymanager itself needed: `mosip.kernel.tokenid.uin.salt` / `partnercode.salt`.
 | 10 | CBEFF used ISO 19785-3 **ed-1** namespace and a flat layout | `Cannot find the declaration of element 'BIR'` | **Fixed**: ed-2, outer BIR + face BIR, Format/Quality as elements; validated against `mosip-cbeff.xsd` |
 | 11 | Identity lacked the `individualBiometrics` reference for the document | `validateDocuments failed for individualBiometrics` | **Fixed**: `{"format":"cbeff","version":1.0,"value":"individualBiometrics_bio.cbeff"}` |
 | 12 | Mock UIN generator returned plain random numbers | `IDR-IDC-002 Invalid Input Parameter - UIN` | **Fixed**: `src/mock/idrepo/uin.py` follows MOSIP's UIN validator + checksum |
-| 6 | Officer list `GET /identity/` | does not exist in real IDRepo | Open |
-| 7 | Update `PATCH /identity/uin/{uin}` (name, email, login flag) | real IDRepo uses `PATCH /identity/` with the UIN in the body | Open |
-| 8 | Delete face `DELETE /identity/uin/{uin}/biometrics` | does not exist in real IDRepo | Open |
+| 6 | Officer list `GET /identity/` | does not exist in real IDRepo (`IDR-IDC-003`) | **Fixed**: the Desk lists the UINs this app enrolled (permanent enrol log) and reads each record |
+| 7 | Update `PATCH /identity/uin/{uin}` (name, email, login flag) | real IDRepo uses `PATCH /identity/` with the UIN in the body | **Fixed**: `PATCH /identity/` with `identity.UIN` and a new `registrationId`; only the fields sent change. Login on/off is the Keycloak user's `enabled` (IDRepo has no such field) |
+| 8 | Delete face `DELETE /identity/uin/{uin}/biometrics` | does not exist in real IDRepo; a CBEFF with no face entry is refused (`documents/0/value`) | **Fixed**: the face is replaced by a blank 1×1 image with no match vectors (`PATCH /identity/`). Face checks find nothing to compare. Older versions of the document may stay in the IDRepo object store |
 | 9 | `referenceIdentityNumber` may be empty | schema requires 10–30 digits | Open: portal must collect it, or Kit schema must not require it |
 
 ## Files

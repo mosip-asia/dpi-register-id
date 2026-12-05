@@ -31,7 +31,7 @@ This proof-of-concept proves that a citizen can be securely proofed and register
 │          │                                                          │                  │
 │          ▼ POST /idrepository/v1/identity                           ▼ Admin REST API   │
 │  ┌──────────────────────────────┐                         ┌─────────────────────────┐  │
-│  │ MOSIP IDRepo Service         │                         │ Keycloak 24 IAM Server  │  │
+│  │ MOSIP IDRepo Service         │                         │ Keycloak 16 IAM Server  │  │
 │  │ (mock.idrepo / Official API) │                         │ (mosip realm)           │  │
 │  │ • Allocates Sovereign UIN    │                         │ • Provisions Citizen    │  │
 │  │ • Persists Demographics      │                         │ • Sets uin Attribute    │  │
@@ -116,9 +116,6 @@ You will see the **Citizen Identity Enrollment** panel:
 │                                      │                                         │
 │                                      │  Email Address                          │
 │                                      │  [ somchai@dopa.gov.th                ] │
-│                                      │                                         │
-│                                      │  Keycloak Initial Password              │
-│                                      │  [ ••••••••••••••                     ] │
 │                                      │                                         │
 │   [📷 Open Webcam] [📁 Upload]       │  [ ✨ Enroll Face into IDRepo         ] │
 │   [⚡ Skip Blink]                     │                                         │

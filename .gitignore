@@ -76,6 +76,7 @@ docs/_build/
 # PyBuilder
 .pybuilder/
 target/
+keycloak/providers/*.jar
 
 # Jupyter Notebook
 .ipynb_checkpoints

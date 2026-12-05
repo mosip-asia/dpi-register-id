@@ -3,10 +3,9 @@ HTTP REST Client for MOSIP Identity Repository (IDRepo).
 
 Strictly communicates with the MOSIP IDRepo REST API interface:
 - POST /idrepository/v1/identity/ (Standard MOSIP JSON envelope + CBEFF XML document)
-- GET /idrepository/v1/identity/uin/{uin}
-- PATCH /idrepository/v1/identity/uin/{uin}
-- DELETE /idrepository/v1/identity/uin/{uin}/biometrics
-- GET /idrepository/v1/identity/ (List/Query)
+- GET /idrepository/v1/identity/idvid/{uin}
+- PATCH /idrepository/v1/identity/ (UIN in request.identity; name, email, or a replaced face)
+- GET /idrepository/v1/identity/ (list; the mock only. The real IDRepo has no list.)
 - GET /v1/idgenerator/uin
 
 Never touches or queries the database directly. Supports transparent in-process
@@ -657,6 +656,29 @@ class IDRepoClient:
         Ordinary reads omit face_image and cbeff_xml. Name, email, status, and the login flag stay.
         MOSIP answers HTTP 200 with an `errors` list when the UIN is unknown, so errors mean not found.
         """
+        data = self._read_identity(uin, include_biometrics)
+        if data is None:
+            return None
+        return _record_from_read_response(data, uin, include_biometrics)
+
+    def get_details(self, uin: str) -> dict[str, str] | None:
+        """
+        Every schema field stored for this UIN as plain text, for the citizen's own page.
+
+        No face image, CBEFF, or match vector. None when the UIN is not found.
+        """
+        from register_id.identity_schema import read_identity
+
+        data = self._read_identity(uin, False)
+        if data is None:
+            return None
+        identity = (data.get("response") or {}).get("identity") or {}
+        details = read_identity(identity)
+        details.setdefault("UIN", uin)
+        return details
+
+    def _read_identity(self, uin: str, include_biometrics: bool) -> dict[str, Any] | None:
+        """The GetIdentity envelope, or None when MOSIP does not have this UIN."""
         params = {"type": "all" if include_biometrics else "demo", "idType": "UIN"}
         path = f"/idrepository/v1/identity/idvid/{uin}"
 
@@ -666,7 +688,7 @@ class IDRepoClient:
             if r is not None and r.status_code == 200:
                 data = r.json()
                 if not data.get("errors") and data.get("response"):
-                    return _record_from_read_response(data, uin, include_biometrics)
+                    return data
         except Exception as e:
             logger.debug(f"IDRepo remote get failed: {e}")
 
@@ -677,7 +699,7 @@ class IDRepoClient:
                 r = client.get(path, params=params)
                 if r.status_code == 200:
                     self.last_status = None
-                    return _record_from_read_response(r.json(), uin, include_biometrics)
+                    return r.json()
             except Exception as e:
                 logger.error(f"In-process IDRepo fallback get failed: {e}")
 
@@ -744,14 +766,15 @@ class IDRepoClient:
             for vector in descriptors_from_cbeff(cbeff_xml)
         ]
 
-    def list_identities(self, limit: int = 50) -> list[dict[str, Any]]:
+    def list_identities(self, limit: int = 50) -> list[dict[str, Any]] | None:
         """
-        Retrieves list of recent identities from MOSIP IDRepo via GET /idrepository/v1/identity/.
+        Recent identities from GET /idrepository/v1/identity/ (the mock's list call).
 
         Rows keep uin, full_name, email, and created_at. Face bytes and CBEFF
-        are never included. status and login_disabled are included when present.
+        are never included. None means this IDRepo has no list: the real MOSIP
+        IDRepo answers that call with IDR-IDC-003. The caller then lists the
+        UINs it enrolled itself.
         """
-        # 1. Attempt remote HTTP call
         try:
             r = self._send(
                 "GET",
@@ -760,25 +783,25 @@ class IDRepoClient:
             )
             if r is not None and r.status_code == 200:
                 data = r.json()
-                rows = data.get("response", [])
-                return [_summary_from_item(item) for item in rows]
+                rows = data.get("response")
+                if isinstance(rows, list) and not data.get("errors"):
+                    return [_summary_from_item(item) for item in rows]
         except Exception as e:
             logger.debug(f"IDRepo remote list failed: {e}")
 
-        # 2. In-process fallback
         if self.enable_inprocess_fallback:
             try:
                 client = self._get_test_client()
                 r = client.get(f"/idrepository/v1/identity/?limit={limit}")
                 if r.status_code == 200:
                     self.last_status = None
-                    data = r.json()
-                    rows = data.get("response", [])
-                    return [_summary_from_item(item) for item in rows]
+                    rows = r.json().get("response")
+                    if isinstance(rows, list):
+                        return [_summary_from_item(item) for item in rows]
             except Exception as e:
                 logger.error(f"In-process IDRepo fallback list failed: {e}")
 
-        return []
+        return None
 
     def _exchange(self, method: str, path: str, payload: dict | None = None) -> bool:
         """Send one mutating call, then the in-process mock if the remote call fails."""
@@ -823,43 +846,67 @@ class IDRepoClient:
         self.last_error = remote_error or "Unknown error communicating with MOSIP IDRepo"
         return False
 
+    def _update_identity(self, uin: str, identity: dict[str, Any], documents: list[dict[str, str]] | None = None) -> bool:
+        """
+        PATCH /idrepository/v1/identity/ as MOSIP IDRepo 1.2 expects it.
+
+        The UIN goes in request.identity, with a new registration id. Only the
+        fields sent are changed; the rest of the record stays as it is.
+        """
+        from register_id.identity_schema import SCHEMA_VERSION
+
+        # The same values are sent again, so one retry is safe. The local IDRepo once
+        # refused a first update with KER-IOV-004 (registrationId) and took the next one.
+        for attempt in range(2):
+            request_body: dict[str, Any] = {
+                "registrationId": self._make_rid(),
+                "identity": {"UIN": uin, "IDSchemaVersion": SCHEMA_VERSION, **identity},
+            }
+            if documents:
+                request_body["documents"] = documents
+            payload = {
+                "id": "mosip.id.update",
+                "version": "v1",
+                "requesttime": self._now_iso(),
+                "metadata": {},
+                "request": request_body,
+            }
+            if self._exchange("PATCH", "/idrepository/v1/identity/", payload):
+                return True
+            if self.last_status == 503:
+                break
+        return False
+
     def update_demographics(self, uin: str, full_name: str, email: str | None = None) -> bool:
         """Correct full name and email for an existing UIN. Does not touch the face."""
         if not full_name or not full_name.strip():
             self.last_error = "full name is required"
             return False
-        payload = {
-            "id": "mosip.id.update",
-            "version": "v1",
-            "requesttime": self._now_iso(),
-            "metadata": {},
-            "request": {
-                "identity": {
-                    "fullName": [{"language": "eng", "value": full_name}],
-                    "email": email,
-                }
-            },
-        }
-        return self._exchange("PATCH", f"/idrepository/v1/identity/uin/{uin}", payload)
-
-    def set_login_disabled(self, uin: str, disabled: bool) -> bool:
-        """
-        Remember an operator login-disabled flag on the identity record.
-
-        This does not call Keycloak.
-        """
-        payload = {
-            "id": "mosip.id.update",
-            "version": "v1",
-            "requesttime": self._now_iso(),
-            "metadata": {},
-            "request": {"loginDisabled": bool(disabled)},
-        }
-        return self._exchange("PATCH", f"/idrepository/v1/identity/uin/{uin}", payload)
+        if self.get_identity(uin) is None:
+            self.last_error = "UIN not found"
+            return False
+        identity: dict[str, Any] = {"fullName": [{"language": "eng", "value": full_name.strip()}]}
+        if email and email.strip():
+            identity["email"] = email.strip()
+        return self._update_identity(uin, identity)
 
     def delete_face(self, uin: str) -> bool:
-        """Remove face_image, CBEFF XML, and face templates for one UIN."""
-        return self._exchange("DELETE", f"/idrepository/v1/identity/uin/{uin}/biometrics")
+        """
+        Remove this UIN's face.
+
+        The real IDRepo has no delete for biometrics and refuses a CBEFF with no
+        face entry, so the face is replaced by a blank 1x1 image with no match
+        vectors. Face checks for this UIN then find nothing to compare.
+        """
+        from register_id.cbeff import BLANK_FACE_JPEG, build_cbeff_xml
+
+        if self.get_identity(uin) is None:
+            self.last_error = "UIN not found"
+            return False
+        blank = build_cbeff_xml(uin=uin, jpeg_bytes=BLANK_FACE_JPEG, width=1, height=1, descriptors=None)
+        document = base64.urlsafe_b64encode(blank.encode("utf-8")).decode("utf-8")
+        identity = {"individualBiometrics": {"format": "cbeff", "version": 1.0, "value": "individualBiometrics_bio.cbeff"}}
+        return self._update_identity(uin, identity, [{"category": "individualBiometrics", "value": document}])
 
 
 # Global singleton client

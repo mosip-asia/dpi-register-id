@@ -54,31 +54,41 @@ services:
     restart: unless-stopped
 
   keycloak:
-    image: quay.io/keycloak/keycloak:24.0
+    # Same Keycloak as the Sandbox Kit: 16.1.1 on Java 11, served under /auth.
+    image: quay.io/keycloak/keycloak:16.1.1
     container_name: ${PROJECT_NAME}-keycloak
-    command: ["start-dev", "--http-port=8080", "--hostname-strict=false"]
+    # The image adds the admin user to a file on each start and exits when the file already has it,
+    # so a plain restart fails. Clear the file first. The user itself is kept in the data volume.
+    entrypoint: ["/bin/sh", "-c", "rm -f /opt/jboss/keycloak/standalone/configuration/keycloak-add-user.json && exec /opt/jboss/tools/docker-entrypoint.sh -b 0.0.0.0"]
     environment:
-      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN_USER}
-      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
-      KC_HEALTH_ENABLED: "true"
+      KEYCLOAK_USER: ${KEYCLOAK_ADMIN_USER}
+      KEYCLOAK_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      # Embedded H2 in keycloak_data. Without this the image sees the postgres service on the
+      # network, picks Postgres, and stops because DB_ADDR is not set.
+      DB_VENDOR: h2
     ports:
       - "${KEYCLOAK_PORT}:8080"
+    volumes:
+      - keycloak_data:/opt/jboss/keycloak/standalone/data
+      # scripts/keycloak-face-login.sh copies the jar here. Keycloak 16 loads jars from
+      # /opt/jboss/keycloak/providers. An empty directory starts Keycloak without the provider.
+      - ./keycloak/providers:/opt/jboss/keycloak/providers:ro
     healthcheck:
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/auth/realms/master > /dev/null"]
       interval: 10s
       timeout: 5s
-      retries: 15
-      start_period: 15s
+      retries: 30
+      start_period: 30s
     restart: unless-stopped
 
   app:
     environment:
       MOSIP_IDREPO_BASE_URL: "http://idrepo:8080"
       MOSIP_IDGENERATOR_BASE_URL: "http://idrepo:8080"
-      KEYCLOAK_URL: "http://keycloak:8080"
-      # Browser host. This Keycloak 24 container has no /auth prefix.
-      KEYCLOAK_PUBLIC_URL: "http://localhost:8080"
-      KEYCLOAK_INTERNAL_URL: "http://keycloak:8080"
+      KEYCLOAK_URL: "http://keycloak:8080/auth"
+      # Browser host. Keycloak 16.1.1 serves under /auth, as on the Kit.
+      KEYCLOAK_PUBLIC_URL: "http://localhost:8080/auth"
+      KEYCLOAK_INTERNAL_URL: "http://keycloak:8080/auth"
       KEYCLOAK_REALM: ${KEYCLOAK_REALM}
     depends_on:
       idrepo:
@@ -88,3 +98,4 @@ services:
 
 volumes:
   postgres_data:
+  keycloak_data:

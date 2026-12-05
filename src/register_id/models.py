@@ -237,22 +237,14 @@ class AuthRequest(BaseModel):
         return self
 
 
-class CredentialRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class FaceLoginRequest(AuthRequest):
+    """A face check bound to one Keycloak login attempt. The attempt is not a credential."""
 
-    uin: str = Field(..., min_length=4, description="Enrolled citizen UIN")
-    password: str = Field(..., min_length=8, description="Password chosen by the citizen")
-    credentialTicket: str = Field(..., min_length=8, description="Single-use ticket from the enrolment that allocated this UIN")
-
-
-class CredentialResponse(BaseModel):
-    status: str
-    uin: str
-    keycloakProvisioned: bool
+    attempt: str = Field(..., min_length=32, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
 
 
 class ProveLookup(BaseModel):
-    """Registration number typed on Which ID is yours?"""
+    """Registration number typed on the Prove page (/prove/id)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -310,8 +302,7 @@ class ReasonBody(BaseModel):
 class StaffCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(..., min_length=1, max_length=200)
-    email: str = Field(..., min_length=1, max_length=254)
+    uin: str = Field(..., min_length=1, max_length=32)
     role: Literal["officer", "admin"]
     reason: ReasonText
 

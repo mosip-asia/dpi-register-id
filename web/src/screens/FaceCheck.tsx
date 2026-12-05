@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ApiError, clearActivityToken, getFaceChallenge, lookupRegistration, meanDescriptor, saveActivityToken, verifyFace, type FaceChallenge } from "../api";
+import { ApiError, getFaceChallenge, lookupRegistration, meanDescriptor, verifyFace, type FaceChallenge } from "../api";
 import type { ScanResult } from "../face/useFaceScan";
 import { registrationDigits, storedProveDigits, useFlow } from "../flow";
-import { ClearBrowser, Frame } from "../ui";
+import { ClearBrowser, Frame, proveStepCount } from "../ui";
 
 const FaceScanner = lazy(() =>
   import("../face/FaceScanner").then((mod) => ({ default: mod.FaceScanner })),
@@ -76,8 +76,6 @@ export function FaceCheck() {
       });
       if (!stillThisId(checked)) return;
       if (verdict.isFaceMatch) {
-        if (verdict.activityToken) saveActivityToken(verdict.activityToken, checked);
-        else clearActivityToken();
         if (!alive.current) return;
         update({
           verified: true,
@@ -87,7 +85,6 @@ export function FaceCheck() {
         navigate({ to: "/prove/verified" });
         return;
       }
-      clearActivityToken();
       if (!alive.current) return;
       if (verdict.compared) {
         update({
@@ -104,7 +101,6 @@ export function FaceCheck() {
       setError(verdict.message ?? "The server did not compare this scan.");
     } catch (caught) {
       if (!stillThisId(checked)) return;
-      clearActivityToken();
       if (!alive.current) return;
       setVerifying(false);
       if (caught instanceof ApiError && caught.status === 404) {
@@ -118,8 +114,8 @@ export function FaceCheck() {
 
   return (
     <Frame
-      stepIndex={3}
-      stepCount={4}
+      stepIndex={2}
+      stepCount={proveStepCount}
       kicker="Face check"
       title="Confirm it is you"
       aside={<p>The server compares this scan with the face stored for the ID. The head turn is checked in this browser.</p>}

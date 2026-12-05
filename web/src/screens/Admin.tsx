@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate } from "@tanstack/react-router";
 import {
-  addStaff,
+  giveStaffRole,
   listChecks,
   listStaff,
   removeStaff,
@@ -9,13 +9,11 @@ import {
   type IdentityCheck,
   type StaffMember,
 } from "../api";
-import { CopyValue } from "../ui";
 import {
   PageBar,
   ReasonField,
   StaffChrome,
   usePagedRows,
-  emailOk,
   formatWhen,
   reasonOk,
   useStaffSession,
@@ -27,11 +25,9 @@ export function Admin() {
   const [allChecks, setAllChecks] = useState<IdentityCheck[]>([]);
   const [listsLoaded, setListsLoaded] = useState(false);
   const [listsVersion, setListsVersion] = useState(0);
-  const [staffName, setStaffName] = useState("");
-  const [staffEmail, setStaffEmail] = useState("");
+  const [staffUin, setStaffUin] = useState("");
   const [staffRole, setStaffRolePick] = useState<"officer" | "admin">("officer");
   const [staffReason, setStaffReason] = useState("");
-  const [issuedToken, setIssuedToken] = useState<string | null>(null);
   const [rowReasons, setRowReasons] = useState<Record<string, string>>({});
   const [rowRoles, setRowRoles] = useState<Record<string, "officer" | "admin">>({});
   const checkPages = usePagedRows(allChecks);
@@ -48,7 +44,7 @@ export function Admin() {
         setRowRoles((current) => {
           const next = { ...current };
           for (const member of nextMembers) {
-            next[member.id] = member.role === "admin" ? "admin" : "officer";
+            next[member.uin] = member.role === "admin" ? "admin" : "officer";
           }
           return next;
         });
@@ -91,19 +87,20 @@ export function Admin() {
           </p>
         }
       >
-        <p>Ask an admin to grant the Keycloak realm role <code>admin</code> for your email.</p>
+        <p>Ask an admin to give your ID number the <code>admin</code> role.</p>
       </StaffChrome>
     );
   }
 
-  const staffEmailInvalid = staffEmail.trim() !== "" && !emailOk(staffEmail);
+  const uinInvalid = staffUin.trim() !== "" && !/^\d{6,32}$/.test(staffUin.trim());
   const addReady =
-    staffName.trim() !== "" && emailOk(staffEmail) && reasonOk(staffReason) && staff.busy !== "add-staff";
+    /^\d{6,32}$/.test(staffUin.trim()) && reasonOk(staffReason) && staff.busy !== "add-staff";
+  const self = staff.session.actor;
 
   return (
     <StaffChrome
       title="Admin console"
-      lede="Add staff who will sign in with Keycloak, and review global checks."
+      lede="Give officer or admin roles by ID number, and review all checks."
       role={staff.normalizedRole}
       actor={staff.session.actor}
       error={staff.error}
@@ -118,36 +115,16 @@ export function Admin() {
       <section className="desk-panel">
         <h2>Staff</h2>
         <p>
-          New staff sign in with Keycloak using their email as the username. Give them the matching
-          realm role <code>officer</code> or <code>admin</code> in Keycloak.
+          Staff are citizens with a role. Type their ID number and pick a role. They then log in on
+          the Staff page with their ID number and face. They must have registered first.
         </p>
-        {issuedToken ? (
-          <div className="panel">
-            <strong>Fallback desk token</strong>
-            <p>Copy this once if automation still needs a bearer token. Prefer Keycloak sign-in.</p>
-            <div className="uin-row">
-              <p className="token-value">{issuedToken}</p>
-              <CopyValue value={issuedToken} />
-            </div>
-          </div>
-        ) : null}
         <form
           onSubmit={(event) => {
             event.preventDefault();
             if (!addReady) return;
             void staff.run("add-staff", async () => {
-              setIssuedToken(null);
-              const created = await addStaff({
-                name: staffName.trim(),
-                email: staffEmail.trim(),
-                role: staffRole,
-                reason: staffReason.trim(),
-              });
-              if ("token" in created && typeof created.token === "string") {
-                setIssuedToken(created.token);
-              }
-              setStaffName("");
-              setStaffEmail("");
+              await giveStaffRole({ uin: staffUin.trim(), role: staffRole, reason: staffReason.trim() });
+              setStaffUin("");
               setStaffRolePick("officer");
               setStaffReason("");
               setListsVersion((current) => current + 1);
@@ -155,18 +132,15 @@ export function Admin() {
           }}
         >
           <div className="stack">
-            <label htmlFor="staff-name">
-              Name
-              <input id="staff-name" value={staffName} onChange={(event) => setStaffName(event.target.value)} />
-            </label>
-            <label htmlFor="staff-email">
-              Email
+            <label htmlFor="staff-uin">
+              ID number
               <input
-                id="staff-email"
-                type="email"
-                value={staffEmail}
-                aria-invalid={staffEmailInvalid || undefined}
-                onChange={(event) => setStaffEmail(event.target.value)}
+                id="staff-uin"
+                inputMode="numeric"
+                autoComplete="off"
+                value={staffUin}
+                aria-invalid={uinInvalid || undefined}
+                onChange={(event) => setStaffUin(event.target.value)}
               />
             </label>
             <label htmlFor="staff-role">
@@ -182,14 +156,14 @@ export function Admin() {
             </label>
             <ReasonField id="staff-add-reason" value={staffReason} onChange={setStaffReason} />
           </div>
-          {staffEmailInvalid ? (
+          {uinInvalid ? (
             <p className="note" role="alert">
-              Enter an email address with a name, an @ sign, and a domain.
+              Type the ID number with digits only.
             </p>
           ) : null}
           <div className="actions">
             <button type="submit" className="primary" disabled={!addReady} aria-busy={staff.busy === "add-staff"}>
-              Add staff
+              Give role
             </button>
           </div>
         </form>
@@ -199,38 +173,50 @@ export function Admin() {
             Loading staff…
           </p>
         ) : members.length === 0 ? (
-          <p>No staff yet.</p>
+          <p>No officers or admins yet.</p>
         ) : (
           <ul className="pick-list">
             {members.map((member) => {
-              const rowReason = rowReasons[member.id] ?? "";
-              const nextRole = rowRoles[member.id] ?? (member.role === "admin" ? "admin" : "officer");
-              const rowBusy = staff.busy === `staff-${member.id}`;
+              const rowReason = rowReasons[member.uin] ?? "";
+              const nextRole = rowRoles[member.uin] ?? (member.role === "admin" ? "admin" : "officer");
+              const rowBusy = staff.busy === `staff-${member.uin}`;
+              if (member.uin === self) {
+                return (
+                  <li key={member.uin}>
+                    <p>
+                      <strong>{member.name || "No name"}</strong> (you)
+                    </p>
+                    <p className="uin">{member.uin}</p>
+                    <p>Role: {member.role}. Another admin can change your own role.</p>
+                  </li>
+                );
+              }
               return (
-                <li key={member.id}>
+                <li key={member.uin}>
                   <p>
                     <strong>{member.name || "No name"}</strong>
+                    {member.uin === self ? " (you)" : ""}
                   </p>
-                  <p>{member.email}</p>
+                  <p className="uin">{member.uin}</p>
                   <p>Role: {member.role}</p>
                   <form onSubmit={(event) => event.preventDefault()}>
                     <div className="stack">
                       <ReasonField
-                        id={`staff-reason-${member.id}`}
+                        id={`staff-reason-${member.uin}`}
                         value={rowReason}
                         onChange={(value) =>
-                          setRowReasons((current) => ({ ...current, [member.id]: value }))
+                          setRowReasons((current) => ({ ...current, [member.uin]: value }))
                         }
                       />
-                      <label htmlFor={`staff-role-${member.id}`}>
+                      <label htmlFor={`staff-role-${member.uin}`}>
                         Role
                         <select
-                          id={`staff-role-${member.id}`}
+                          id={`staff-role-${member.uin}`}
                           value={nextRole}
                           onChange={(event) =>
                             setRowRoles((current) => ({
                               ...current,
-                              [member.id]: event.target.value === "admin" ? "admin" : "officer",
+                              [member.uin]: event.target.value === "admin" ? "admin" : "officer",
                             }))
                           }
                         >
@@ -246,12 +232,12 @@ export function Admin() {
                         disabled={!reasonOk(rowReason) || rowBusy || nextRole === member.role}
                         aria-busy={rowBusy}
                         onClick={() =>
-                          void staff.run(`staff-${member.id}`, async () => {
-                            await setStaffRole(member.id, {
+                          void staff.run(`staff-${member.uin}`, async () => {
+                            await setStaffRole(member.uin, {
                               role: nextRole,
                               reason: rowReason.trim(),
                             });
-                            setRowReasons((current) => ({ ...current, [member.id]: "" }));
+                            setRowReasons((current) => ({ ...current, [member.uin]: "" }));
                             setListsVersion((current) => current + 1);
                           })
                         }
@@ -264,9 +250,9 @@ export function Admin() {
                         disabled={!reasonOk(rowReason) || rowBusy}
                         aria-busy={rowBusy}
                         onClick={() =>
-                          void staff.run(`staff-${member.id}`, async () => {
-                            await removeStaff(member.id, rowReason.trim());
-                            setRowReasons((current) => ({ ...current, [member.id]: "" }));
+                          void staff.run(`staff-${member.uin}`, async () => {
+                            await removeStaff(member.uin, rowReason.trim());
+                            setRowReasons((current) => ({ ...current, [member.uin]: "" }));
                             setListsVersion((current) => current + 1);
                           })
                         }

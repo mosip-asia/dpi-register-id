@@ -21,12 +21,13 @@ import { Details } from "./screens/Details";
 import { FaceCheck } from "./screens/FaceCheck";
 import { FixDetail } from "./screens/FixDetail";
 import { Help } from "./screens/Help";
+import { CitizenSession } from "./screens/CitizenSession";
 import { Landing } from "./screens/Landing";
+import { LoginFace } from "./screens/LoginFace";
 import { MyId } from "./screens/MyId";
 import { Paused } from "./screens/Paused";
 import { Ready } from "./screens/Ready";
 import { Review } from "./screens/Review";
-import { ServiceAsks } from "./screens/ServiceAsks";
 import { Tutorial } from "./screens/Tutorial";
 import { Unmatched } from "./screens/Unmatched";
 import { Verified } from "./screens/Verified";
@@ -117,13 +118,16 @@ const routeTree = rootRoute.addChildren([
   route("/enroll/review", afterScan(Review)),
   route("/enroll/fix/$field", EnrollFix),
   route("/enroll/ready", afterScan(Ready, { allowEnrolled: true })),
-  route("/prove", ServiceAsks),
+  // Old links to /prove go straight to the first step.
+  route("/prove", () => <Navigate to="/prove/id" />),
   route("/prove/id", YourId),
   route("/prove/check", ProveCheck),
   route("/prove/verified", Verified),
   route("/prove/unmatched", Unmatched),
   route("/id", MyId),
   route("/id/activity", Activity),
+  route("/login", CitizenSession),
+  route("/login/face", LoginFace),
   staffRoute,
   route("/desk", Desk),
   route("/admin", Admin),

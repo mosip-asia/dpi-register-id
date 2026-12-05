@@ -1,9 +1,9 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { activityToken } from "./api";
+import { activityToken, loginLogout } from "./api";
 import { StaffLiveBanner } from "./staffLive";
-import { flowHoldsCitizenData, identityIssued, useFlow, type FlowState } from "./flow";
+import { flowHoldsCitizenData, identityIssued, useFlow } from "./flow";
 
 const enrollSteps = [
   { name: "Start", to: "/" },
@@ -20,11 +20,12 @@ const enrollSteps = [
 export const enrollStepCount = enrollSteps.length;
 
 const proveSteps = [
-  { name: "Service", to: "/prove" },
   { name: "Your ID", to: "/prove/id" },
   { name: "Face check", to: "/prove/check" },
   { name: "Result", to: "/prove/verified" },
 ] as const;
+
+export const proveStepCount = proveSteps.length;
 
 export function Frame({
   stepIndex,
@@ -47,7 +48,7 @@ export function Frame({
 }) {
   const reduce = useReducedMotion();
   const flow = useFlow();
-  const steps = stepCount === 4 ? proveSteps : stepCount === enrollStepCount ? enrollSteps : [];
+  const steps = stepCount === proveStepCount ? proveSteps : stepCount === enrollStepCount ? enrollSteps : [];
   const pastEnd = Boolean(stepIndex && steps.length > 0 && stepIndex > steps.length);
   const phoneStep =
     stepIndex && stepCount && stepIndex <= stepCount
@@ -176,7 +177,13 @@ export function ClearBrowser({
     if (confirming) confirmRef.current?.focus();
   }, [confirming]);
 
-  function clear() {
+  async function clear() {
+    // Also end the login, or the next person could open My ID with no face check.
+    try {
+      await loginLogout();
+    } catch {
+      // Clear the browser even when the server cannot be reached.
+    }
     reset();
     navigate({ to: "/", replace: true });
   }
@@ -186,7 +193,7 @@ export function ClearBrowser({
     <div className="actions" role="group" aria-label="Clear this browser">
       {confirming ? (
         <>
-          <button ref={confirmRef} type="button" className="primary clear-browser-action" onClick={clear}>
+          <button ref={confirmRef} type="button" className="primary clear-browser-action" onClick={() => void clear()}>
             Yes, clear this browser
           </button>
           <button type="button" className="quiet" onClick={() => setConfirming(false)}>
@@ -212,16 +219,6 @@ export function ClearBrowser({
       {actions}
     </section>
   );
-}
-
-/** Issued card, then a face-match grant, then Prove. */
-function myIdPath(
-  flow: Pick<FlowState, "detailsLocked" | "enrolled" | "uin">,
-  grant: string | null,
-): "/id" | "/id/activity" | "/prove" {
-  if (identityIssued(flow)) return "/id";
-  if (grant) return "/id/activity";
-  return "/prove";
 }
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -253,7 +250,8 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
         <nav className="app-nav" aria-label="Portal">
           <Link to="/enroll/consent">Enroll</Link>
-          <Link to={myIdPath(flow, grant)}>My ID</Link>
+          {/* My ID asks for a login with ID number + face when needed. */}
+          <Link to="/id">My ID</Link>
           <Link to="/staff" aria-current={staff ? "page" : undefined}>
             Staff
           </Link>

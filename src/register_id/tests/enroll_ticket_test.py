@@ -10,12 +10,11 @@ from register_id import enroll_ticket
 from register_id.enroll_ticket import (
     Attempt,
     EnrollTicketUnavailable,
-    consume_for_credentials,
+    mark_consumed,
     get_ticket,
     issue_ticket,
     remember_allocation,
     reset_tickets,
-    take_credential,
     ticket_ttl,
 )
 
@@ -71,10 +70,8 @@ def test_registration_id_stays_in_memory_when_redis_is_unset(monkeypatch: pytest
     assert loaded is not None
     assert loaded.registration_id == "rid-mem"
     assert loaded.uin == "uin-mem"
-    credential = consume_for_credentials(attempt, now=now + 1)
-    assert take_credential(credential, "uin-mem", now=now + 1) is True
-    assert take_credential(credential, "uin-mem", now=now + 1) is False
-    assert take_credential(credential, "other-uin", now=now + 1) is False
+    mark_consumed(attempt, now=now + 1)
+    assert get_ticket(attempt.ticket, now=now + 1).consumed is True
     reset_tickets()
     assert get_ticket(attempt.ticket, now=now + 1) is None
 
@@ -94,7 +91,7 @@ def test_remembered_registration_id_survives_cleared_memory_when_redis_is_faked(
     assert stored["uin"] == "uin-1"
     assert stored["registration_id"] == "rid-kept"
     assert stored["consumed"] is False
-    assert stored["credential_ticket"] is None
+    assert "credential_ticket" not in stored
     assert fake.ttls[f"register-id:enroll-ticket:ticket:{attempt.ticket}"] == ticket_ttl() - 5
 
     enroll_ticket._TICKETS[attempt.ticket] = Attempt(
@@ -105,7 +102,6 @@ def test_remembered_registration_id_survives_cleared_memory_when_redis_is_faked(
     )
     reset_tickets()
     assert enroll_ticket._TICKETS == {}
-    assert enroll_ticket._CREDENTIALS == {}
 
     loaded = get_ticket(attempt.ticket, now=now + 5)
     assert loaded is not None
@@ -113,17 +109,13 @@ def test_remembered_registration_id_survives_cleared_memory_when_redis_is_faked(
     assert loaded.uin == "uin-1"
     assert loaded.consumed is False
 
-    credential = consume_for_credentials(loaded, now=now + 5)
+    mark_consumed(loaded, now=now + 5)
     reset_tickets()
     again = get_ticket(attempt.ticket, now=now + 5)
     assert again is not None
     assert again.registration_id == "rid-kept"
     assert again.consumed is True
-    assert again.credential_ticket == credential
-    assert take_credential(credential, "uin-1", now=now + 5) is True
-    assert take_credential(credential, "uin-1", now=now + 5) is False
     assert enroll_ticket._TICKETS == {}
-    assert enroll_ticket._CREDENTIALS == {}
 
 
 def test_down_redis_does_not_fall_back_to_memory(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -143,8 +135,6 @@ def test_down_redis_does_not_fall_back_to_memory(monkeypatch: pytest.MonkeyPatch
         remember_allocation(decoy, "uin", "second-id", now=time.time())
     assert decoy.registration_id == "local-id"
     assert enroll_ticket._TICKETS["decoy"].registration_id == "local-id"
-    with pytest.raises(EnrollTicketUnavailable, match="REDIS_URL"):
-        take_credential("cred", "uin", now=time.time())
 
 
 def test_configured_redis_down_does_not_keep_a_local_ticket(monkeypatch: pytest.MonkeyPatch) -> None:

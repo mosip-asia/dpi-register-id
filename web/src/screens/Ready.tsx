@@ -146,7 +146,7 @@ export function Ready() {
               My ID
             </Link>
             <Link
-              to="/prove"
+              to="/prove/id"
               className="secondary"
               onClick={() => flow.setProveUin(flow.uin ?? "")}
             >

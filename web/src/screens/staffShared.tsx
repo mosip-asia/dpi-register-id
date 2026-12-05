@@ -62,7 +62,7 @@ export function PageBar({
 
 const STAFF_NOTICES = {
   expired: "That sign-in expired. Start again from this page.",
-  role: "This account needs the officer or admin role in Keycloak.",
+  role: "This ID has no officer or admin role yet. An admin gives it in Keycloak.",
   failed: "Sign-in could not be completed. Start again from this page.",
 } as const;
 
@@ -249,12 +249,12 @@ export function StaffSignIn({
             </p>
           ) : null}
           <p>
-            Sign in with your Keycloak username (preferably your email) and password. You stay on the
-            institute login page until Keycloak sends you back here.
+            Sign in with your ID number and face, the same way as My ID. Your officer or admin role is
+            given in Keycloak.
           </p>
           <div className="actions">
             <a className="primary" href={deskLoginUrl()}>
-              Continue to Keycloak
+              Log in
             </a>
           </div>
         </>

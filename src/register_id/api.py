@@ -13,6 +13,8 @@ That path stores the CBEFF document. The hash-only path does not.
 
 import ipaddress
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 import math
 import re
 import secrets
@@ -20,6 +22,7 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Body, Header, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from register_id.access import (
     ADMIN_ROLES,
@@ -36,11 +39,10 @@ from register_id.enroll_limit import (
     record_enroll_success,
 )
 from register_id.enroll_ticket import (
-    consume_for_credentials,
+    mark_consumed,
     get_ticket,
     issue_ticket,
     remember_allocation,
-    take_credential,
     ticket_ttl,
 )
 from register_id.identity_schema import build_identity
@@ -75,8 +77,8 @@ from register_id.face_descriptor import (
 from register_id.idrepo import get_idrepo_client
 from register_id.idrepo_client import IDRepoClient
 from register_id.keycloak import get_keycloak_client
+from register_id.login_code import issue_code
 from register_id.oidc import DESK_SESSION_COOKIE_NAME
-from register_id import staff as staff_directory
 from register_id.liveness import create_liveness_challenge, evaluate_liveness
 from register_id.models import (
     AuthRequest,
@@ -84,11 +86,10 @@ from register_id.models import (
     CaptureAttempt,
     CitizenLock,
     CitizenSummary,
-    CredentialRequest,
-    CredentialResponse,
     DemographicsUpdate,
     EnrollRequest,
     FaceChallenge,
+    FaceLoginRequest,
     FaceChallengeRequest,
     LivenessChallenge,
     LivenessRequest,
@@ -185,13 +186,22 @@ def _require_operator(
     allowed: frozenset[str],
     request: Request | None = None,
 ) -> str:
+    return _operator(authorization, allowed, request)[0]
+
+
+def _operator(
+    authorization: str | None,
+    allowed: frozenset[str],
+    request: Request | None = None,
+) -> tuple[str, str]:
+    """The signed-in actor and their role, or 401/403."""
     desk_session_id = None
     if request is not None:
         desk_session_id = request.cookies.get(DESK_SESSION_COOKIE_NAME)
     decision = authorize(authorization, allowed, desk_session_id=desk_session_id)
     if not decision.ok or decision.role is None or not decision.actor:
         raise HTTPException(status_code=decision.status_code or 401, detail=decision.reason)
-    return decision.actor
+    return decision.actor, decision.role
 
 
 _ENROLL_RATE_DETAIL = "Enrollment rate limit exceeded."
@@ -337,6 +347,7 @@ def _audit(
     session_id: str | None = None,
     request: Request | None = None,
     request_id: str | None = None,
+    service: str = "portal",
 ) -> None:
     """Append one user-action row. A second application log line is not written."""
     if request is not None:
@@ -351,7 +362,7 @@ def _audit(
         "result": result,
         "detail": detail,
         "eventId": uuid.uuid4().hex,
-        "service": "portal",
+        "service": service,
         "requestId": request_id or uuid.uuid4().hex,
     }
     if request is not None:
@@ -450,6 +461,12 @@ def _maybe_notify_limit(uin: str, request: Request, session_id: str | None) -> N
     )
 
 
+# Which door a face check came through. ``login`` is the Keycloak face login
+# (My ID and Staff). ``prove`` is the Prove page, a demo of a service checking
+# an ID. My activity shows both; only a login opens My activity.
+_CHECK_SERVICE: ContextVar[str] = ContextVar("register_id_check_service", default="prove")
+
+
 def _record_check(
     *,
     uin: str,
@@ -483,6 +500,7 @@ def _record_check(
         event_name="authenticate",
         session_id=session_id,
         request=request,
+        service=_CHECK_SERVICE.get(),
     )
     if result == "failure" and _spends_try(catalog):
         _maybe_notify_limit(uin, request, session_id)
@@ -537,9 +555,9 @@ def _authenticate_check(check_id: str) -> dict[str, Any] | None:
 
 
 def _with_activity(response: AuthResponse, uin: str, check_id: str) -> AuthResponse:
-    """Record the check. The activity grant is the login for that UIN, so only a face match gets one."""
+    """Record the check. The activity grant opens My activity, so only a face login that matched gets one."""
     response.checkId = check_id
-    if response.isFaceMatch and response.compared:
+    if response.isFaceMatch and response.compared and _CHECK_SERVICE.get() == "login":
         response.activityToken = issue_grant(uin)
     return response
 
@@ -639,6 +657,27 @@ def read_audit(
     return _with_officer_text(rows)
 
 
+def _enrolled_here(idrepo, limit: int) -> list[dict[str, Any]]:
+    """
+    The real MOSIP IDRepo has no list call. List the UINs this app enrolled,
+    newest first, from the permanent enrol log, and read each record.
+    """
+    uins: list[str] = []
+    for event in reversed(list_events()):
+        if event.get("kind") != "enroll" or event.get("result") != "success":
+            continue
+        uin = str(event.get("uin") or "")
+        if uin and uin not in uins:
+            uins.append(uin)
+        if len(uins) >= limit:
+            break
+    if not uins:
+        return []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        records = list(pool.map(lambda one: idrepo.get_identity(one, include_biometrics=False), uins))
+    return [record for record in records if record]
+
+
 @router.get("/citizens", response_model=list[CitizenSummary])
 def list_citizens(
     request: Request,
@@ -654,6 +693,8 @@ def list_citizens(
     _require_operator(authorization, VIEW_ROLES, request)
     idrepo = get_idrepo_client()
     citizens = idrepo.list_identities(limit=50)
+    if citizens is None:
+        citizens = _enrolled_here(idrepo, limit=50)
     needle = (q or "").strip()
     if needle:
         folded = needle.casefold()
@@ -664,6 +705,15 @@ def list_citizens(
                 matched = [exact]
         citizens = matched
     return [_citizen_summary(row) for row in citizens]
+
+
+def _login_disabled(uin: str, citizen: dict[str, Any]) -> bool | None:
+    """Keycloak holds the login switch. The mock IDRepo may also carry the old flag."""
+    enabled = get_keycloak_client().login_enabled(uin)
+    if enabled is not None:
+        return not enabled
+    flag = citizen.get("login_disabled")
+    return None if flag is None else bool(flag)
 
 
 @router.get("/citizens/{uin}")
@@ -683,7 +733,7 @@ def get_citizen(uin: str, request: Request,
         "fullName": citizen["full_name"],
         "email": citizen.get("email"),
         "status": citizen.get("status"),
-        "loginDisabled": citizen.get("login_disabled"),
+        "loginDisabled": _login_disabled(uin, citizen),
         "locked": is_locked(uin),
         "createdAt": str(citizen.get("created_at")),
     }
@@ -743,8 +793,9 @@ def set_citizen_login_disabled(
     request: Request,
     authorization: str | None = Header(default=None),
 ):
-    actor = _require_operator(authorization, CORRECT_ROLES, request)
+    actor, actor_role = _operator(authorization, CORRECT_ROLES, request)
     event_name = "login_off" if body.disabled else "login_on"
+    _guard_staff_target(actor, actor_role, uin, "login", body.reason, event_name, request)
     idrepo = get_idrepo_client()
     citizen = idrepo.get_identity(uin, include_biometrics=False)
     if not citizen:
@@ -777,19 +828,6 @@ def set_citizen_login_disabled(
             request=request,
         )
         raise HTTPException(status_code=502, detail="Keycloak login was not changed.")
-    saved = idrepo.set_login_disabled(uin, body.disabled)
-    if not saved:
-        _mutation(
-            actor,
-            uin,
-            "failure",
-            "registry login flag was not changed",
-            "login",
-            body.reason,
-            event_name=event_name,
-            request=request,
-        )
-        raise HTTPException(status_code=502, detail="Registry login flag was not changed.")
     _mutation(
         actor,
         uin,
@@ -810,7 +848,8 @@ def delete_citizen_face(
     request: Request,
     authorization: str | None = Header(default=None),
 ):
-    actor = _require_operator(authorization, ADMIN_ROLES, request)
+    actor, actor_role = _operator(authorization, ADMIN_ROLES, request)
+    _guard_staff_target(actor, actor_role, uin, "delete_face", body.reason, "face_removed", request)
     idrepo = get_idrepo_client()
     saved = idrepo.delete_face(uin)
     if not saved:
@@ -878,90 +917,98 @@ def list_all_checks(
     return _authenticate_rows()[-limit:]
 
 
+_STAFF_KEYCLOAK_DOWN = "Keycloak could not be reached. Try again."
+_STAFF_NO_LOGIN = "This ID has no login yet. The person must register first."
+_STAFF_OWN_ROLE = "You cannot change your own role. Ask another admin."
+
+
+def _staff_uin(uin: str) -> str:
+    cleaned = uin.strip()
+    if not cleaned.isdigit() or not 6 <= len(cleaned) <= 32:
+        raise HTTPException(status_code=422, detail="Type the ID number (digits only).")
+    return cleaned
+
+
+def _guard_staff_target(actor: str, actor_role: str, uin: str, action: str, reason: str, event: str,
+                        request: Request) -> None:
+    """
+    Staff are citizens too. Nobody may turn off their own login or remove their own face,
+    and only an admin may turn off an officer's or an admin's login.
+    """
+    if uin == actor:
+        _mutation(actor, uin, "failure", "own account", action, reason, event_name=event, request=request)
+        raise HTTPException(status_code=409, detail="You cannot do this to your own account. Ask an admin.")
+    if actor_role == "admin":
+        return
+    role = get_keycloak_client().staff_role(uin)
+    if role is None:
+        _mutation(actor, uin, "failure", "keycloak unavailable", action, reason, event_name=event, request=request)
+        raise HTTPException(status_code=503, detail=_STAFF_KEYCLOAK_DOWN)
+    if role:
+        _mutation(actor, uin, "failure", f"target is {role}", action, reason, event_name=event, request=request)
+        raise HTTPException(status_code=403, detail="This person is staff. Only an admin can change their login.")
+
+
+def _set_staff_role(actor: str, uin: str, role: str | None, reason: str, action: str, request: Request) -> None:
+    """Give or take a Keycloak realm role. Every try is written to the permanent log."""
+    event = "role_changed"
+    if uin == actor:
+        _mutation(actor, uin, "failure", "own role", action, reason, event_name=event, request=request)
+        raise HTTPException(status_code=409, detail=_STAFF_OWN_ROLE)
+    status = get_keycloak_client().set_staff_role(uin, role)
+    if status == "no-login":
+        _mutation(actor, uin, "failure", "no login user", action, reason, event_name=event, request=request)
+        raise HTTPException(status_code=404, detail=_STAFF_NO_LOGIN)
+    if status != "ok":
+        _mutation(actor, uin, "failure", "keycloak unavailable", action, reason, event_name=event, request=request)
+        raise HTTPException(status_code=503, detail=_STAFF_KEYCLOAK_DOWN)
+    _mutation(actor, uin, "success", f"role {role or 'none'}", action, reason, event_name=event, request=request)
+
+
 @router.get("/staff")
-def list_staff(request: Request,
-    authorization: str | None = Header(default=None)):
+def list_staff(request: Request, authorization: str | None = Header(default=None)):
+    """Officers and admins: Keycloak users (username = UIN) with that realm role."""
     _require_operator(authorization, ADMIN_ROLES, request)
-    return staff_directory.list_members()
+    staff = get_keycloak_client().list_staff()
+    if staff is None:
+        raise HTTPException(status_code=503, detail=_STAFF_KEYCLOAK_DOWN)
+    return staff
 
 
 @router.post("/staff")
-def create_staff(
-    body: StaffCreate,
-    request: Request,
-    authorization: str | None = Header(default=None),
-):
+def give_staff_role(body: StaffCreate, request: Request, authorization: str | None = Header(default=None)):
+    """Give an ID number the officer or admin role in Keycloak."""
     actor = _require_operator(authorization, ADMIN_ROLES, request)
-    try:
-        member = staff_directory.add_member(body.name, body.email, body.role)
-    except ValueError as exc:
-        _mutation(actor, "staff", "failure", str(exc)[:240], "add_staff", body.reason)
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    _mutation(actor, "staff", "success", f"member {member['id']}", "add_staff", body.reason)
-    return member
+    uin = _staff_uin(body.uin)
+    _set_staff_role(actor, uin, body.role, body.reason, "set_role", request)
+    return {"uin": uin, "role": body.role}
 
 
-@router.delete("/staff/{member_id}")
-def delete_staff(
-    member_id: str,
-    body: ReasonBody,
-    request: Request,
-    authorization: str | None = Header(default=None),
-):
-    actor = _require_operator(authorization, ADMIN_ROLES, request)
-    removed = staff_directory.remove_member(member_id)
-    if not removed:
-        _mutation(actor, "staff", "failure", f"member {member_id} was not removed", "remove_staff", body.reason)
-        raise HTTPException(status_code=404, detail=f"Staff member '{member_id}' was not found.")
-    _mutation(actor, "staff", "success", f"member {member_id}", "remove_staff", body.reason)
-    return {"id": member_id, "removed": True}
-
-
-@router.post("/staff/{member_id}/role")
+@router.post("/staff/{uin}/role")
 def change_staff_role(
-    member_id: str,
+    uin: str,
     body: StaffRoleUpdate,
     request: Request,
     authorization: str | None = Header(default=None),
 ):
     actor = _require_operator(authorization, ADMIN_ROLES, request)
-    try:
-        member = staff_directory.set_role(member_id, body.role)
-    except ValueError as exc:
-        _mutation(
-            actor,
-            "staff",
-            "failure",
-            str(exc)[:240],
-            "set_role",
-            body.reason,
-            event_name="role_changed",
-            request=request,
-        )
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if member is None:
-        _mutation(
-            actor,
-            "staff",
-            "failure",
-            f"member {member_id} role was not changed",
-            "set_role",
-            body.reason,
-            event_name="role_changed",
-            request=request,
-        )
-        raise HTTPException(status_code=404, detail=f"Staff member '{member_id}' was not found.")
-    _mutation(
-        actor,
-        "staff",
-        "success",
-        f"member {member_id} role {member['role']}",
-        "set_role",
-        body.reason,
-        event_name="role_changed",
-        request=request,
-    )
-    return member
+    uin = _staff_uin(uin)
+    _set_staff_role(actor, uin, body.role, body.reason, "set_role", request)
+    return {"uin": uin, "role": body.role}
+
+
+@router.delete("/staff/{uin}")
+def remove_staff_role(
+    uin: str,
+    body: ReasonBody,
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    """Take away officer and admin. The person stays a citizen."""
+    actor = _require_operator(authorization, ADMIN_ROLES, request)
+    uin = _staff_uin(uin)
+    _set_staff_role(actor, uin, None, body.reason, "remove_staff", request)
+    return {"uin": uin, "removed": True}
 
 
 @router.get("/desk/session")
@@ -1321,6 +1368,9 @@ def _enroll_with_descriptors(
             f"{record_status} stored; {len(descriptors)} {FACE_DESCRIPTOR_ENGINE} templates; "
             f"{_consent_note(req)}; {mail.detail}"
         )[:240],
+        # Permanent: the Desk lists citizens from these rows (the real IDRepo has no list),
+        # and the consent note is the record of what the person agreed to.
+        retention="permanent",
         event_name="enroll",
         session_id=_enroll_session(req),
         request=request,
@@ -1369,7 +1419,8 @@ def enroll_citizen_endpoint(req: EnrollRequest, request: Request):
     The browser presents a server-issued ticket. The server allocates the UIN
     and keeps that UIN and one registration id if a later step fails. The
     write cap is per ticket and comes from ENROLL_SUCCESS_LIMIT. A client UIN
-    is rejected by the request model. Password setup is a separate call and
+    is rejected by the request model. The Keycloak user for face login is
+    made here, with no password (loginReady). Password setup is a separate call and
     needs the credential ticket returned here.
     """
     attempt = _require_attempt(request)
@@ -1413,8 +1464,32 @@ def enroll_citizen_endpoint(req: EnrollRequest, request: Request):
             mail,
         )
 
-    payload["credentialTicket"] = consume_for_credentials(attempt)
+    payload["loginReady"] = _face_login_user(uin, req)
+    mark_consumed(attempt)
     return payload
+
+
+def _face_login_user(uin: str, req: EnrollRequest) -> bool:
+    """
+    Make the Keycloak user for UIN + face login. It has no password.
+
+    The ID is already stored, so a Keycloak failure does not fail the enrolment.
+    It is logged and reported as loginReady false.
+    """
+    keycloak = get_keycloak_client()
+    # No email: the login is keyed on the UIN, and Keycloak refuses a second user
+    # with an email another citizen already used (a family can share one).
+    result = keycloak.provision_citizen(uin=uin, full_name=req.fullName, email="", password=None)
+    if result.ok:
+        logger.info("Face login user ready for %s", uin)
+        return True
+    if result.detail == "account already exists":
+        # A 409 can also mean a clash on another field. Ready only when the UIN user is really there.
+        ready = keycloak.citizen_login_username(uin).status == "ready"
+        logger.info("Face login user for %s already existed: %s", uin, "ready" if ready else "not usable")
+        return ready
+    logger.warning("Face login user not made for %s: %s", uin, result.detail)
+    return False
 
 
 @router.post("/applications", status_code=201, response_model=ApplicationCreated)
@@ -1447,51 +1522,6 @@ def create_application_endpoint(request: Request, payload: Any = Body(...)) -> A
         request=request,
     )
     return created
-
-
-@router.post("/credentials", response_model=CredentialResponse)
-def issue_credentials_endpoint(req: CredentialRequest):
-    """
-    Set the Keycloak password for the UIN this enrolment ticket allocated.
-
-    The password is sent only to Keycloak. It is never written to IDRepo.
-    A ticket from a different enrolment, or a second use of the same ticket, is rejected.
-    """
-    if not take_credential(req.credentialTicket, req.uin):
-        raise HTTPException(
-            status_code=401,
-            detail="Password setup requires the ticket from the enrolment that created this UIN.",
-        )
-    idrepo = get_idrepo_client()
-    citizen = idrepo.get_identity(req.uin)
-    if not citizen:
-        raise HTTPException(status_code=404, detail=f"Citizen UIN '{req.uin}' not found in IDRepo.")
-
-    keycloak = get_keycloak_client()
-    result = keycloak.provision_citizen(
-        uin=req.uin,
-        full_name=citizen.get("full_name") or "",
-        email=citizen.get("email") or "",
-        password=req.password,
-    )
-    if not result.ok:
-        if result.detail == "account already exists":
-            _audit("credential", "citizen", req.uin, "failure", "keycloak account already exists")
-            raise HTTPException(status_code=409, detail="An account for this UIN already exists.")
-        _audit("credential", "citizen", req.uin, "failure", "keycloak did not store the login")
-        status = 503 if getattr(result, "retryable", False) else 502
-        headers = {"Retry-After": "30"} if status == 503 else None
-        raise HTTPException(
-            status_code=status,
-            detail="Keycloak did not store the login.",
-            headers=headers,
-        )
-    _audit("credential", "citizen", req.uin, "success", "keycloak user ready")
-    return CredentialResponse(
-        status="SUCCESS",
-        uin=req.uin,
-        keycloakProvisioned=True,
-    )
 
 
 _NO_DESCRIPTOR_TEMPLATE = (
@@ -1663,7 +1693,7 @@ def _registration_number(raw: str) -> str:
 def lookup_registration(req: ProveLookup):
     """Whether this registration number is in the registry.
 
-    Called from Which ID is yours? so an unknown number stops before the camera.
+    Called from the Prove page (/prove/id) so an unknown number stops before the camera.
     The response is existence and, when missing, the citizen sentence. It does
     not compare a face and does not record a face check.
     """
@@ -1781,3 +1811,46 @@ def authenticate_citizen_endpoint(req: AuthRequest, request: Request):
         req.uin,
         check_id,
     )
+
+
+@router.post("/login/face")
+def login_face(req: FaceLoginRequest, request: Request):
+    """
+    Face check for a Keycloak login attempt.
+
+    A login code is returned only when the face was compared and matched, the
+    UIN is not locked, and login is not disabled. The code is not written to
+    the audit log, IDRepo, or the activity grant. ``POST /api/authenticate``
+    does not return one.
+    """
+    auth_req = AuthRequest.model_validate(req.model_dump(exclude={"attempt"}))
+    token = _CHECK_SERVICE.set("login")
+    try:
+        result = authenticate_citizen_endpoint(auth_req, request)
+    finally:
+        _CHECK_SERVICE.reset(token)
+    body = result.model_dump()
+    body["loginCode"] = _login_code_for(result, req.attempt)
+    response = JSONResponse(body)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _login_code_for(result: AuthResponse, attempt: str) -> str | None:
+    if not result.isFaceMatch or not result.compared:
+        return None
+    stored = str((result.citizen or {}).get("uin") or "").strip()
+    if not stored:
+        return None
+    identity = get_idrepo_client().find_identity(stored)
+    if not identity or identity.get("login_disabled"):
+        return None
+    if get_keycloak_client().login_enabled(stored) is False:
+        # An officer turned this login off (Keycloak holds the switch).
+        return None
+    try:
+        return issue_code(stored, attempt)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Login attempt is missing.") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="The login code could not be stored.") from exc

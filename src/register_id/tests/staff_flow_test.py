@@ -10,11 +10,12 @@ from fastapi.testclient import TestClient
 
 from project.web import app
 from register_id.activity_grant import GRANT_TTL_SECONDS, issue_grant, resolve_grant
+from register_id.access import RoleDecision
 from register_id.audit import list_events
 from register_id.face_descriptor import FACE_DESCRIPTOR_ENGINE
 from register_id.idrepo_client import IDRepoClient
 from register_id.keycloak import ProvisionResult
-from register_id.staff import add_member
+from register_id.tests.conftest import desk_member
 
 client = TestClient(app)
 
@@ -29,10 +30,16 @@ def isolated(monkeypatch: pytest.MonkeyPatch, tmp_path):
     monkeypatch.setenv("LOG_DIR", str(tmp_path))
     monkeypatch.setenv("REGISTER_ID_OPERATOR_TOKEN", "stage-operator-token")
     monkeypatch.setenv("REGISTER_ID_OPERATOR_ROLE", "reader")
-    monkeypatch.setattr(
-        "register_id.keycloak.KeycloakBridgeClient.set_login_enabled",
-        lambda self, uin, email, enabled: ProvisionResult(True, False, "enabled updated"),
-    )
+    logins: dict[str, bool] = {}
+
+    def set_login_enabled(self, uin, email, enabled):
+        logins[uin] = enabled
+        return ProvisionResult(True, False, "enabled updated")
+
+    # Keycloak holds the login on/off switch.
+    monkeypatch.setattr("register_id.keycloak.KeycloakBridgeClient.set_login_enabled", set_login_enabled)
+    monkeypatch.setattr("register_id.keycloak.KeycloakBridgeClient.login_enabled", lambda self, uin: logins.get(uin))
+    monkeypatch.setattr("register_id.keycloak.KeycloakBridgeClient.staff_role", lambda self, uin: "")
     local = IDRepoClient(base_url="http://127.0.0.1:9", enable_inprocess_fallback=True)
     monkeypatch.setattr("register_id.api.get_idrepo_client", lambda: local)
     return tmp_path
@@ -128,15 +135,15 @@ def _enroll_descriptor(email: str, descriptors: list[list[float]]) -> dict:
     return body
 
 
-def _authenticate(uin: str, probe: list[float]) -> dict:
+def _authenticate(uin: str, probe: list[float], *, login: bool = False) -> dict:
+    """Prove by default. ``login=True`` is the face login, the only check that opens My activity."""
+    body: dict = {"uin": uin, "probeDescriptor": probe, "liveness": _liveness("check")}
+    if login:
+        body["attempt"] = "a" * 32
     response = client.post(
-        "/api/authenticate",
+        "/api/login/face" if login else "/api/authenticate",
         headers={"User-Agent": "DeskCheck/1.0", "X-Forwarded-For": "198.51.100.10"},
-        json={
-            "uin": uin,
-            "probeDescriptor": probe,
-            "liveness": _liveness("check"),
-        },
+        json=body,
     )
     assert response.status_code == 200, response.text
     return response.json()
@@ -165,8 +172,8 @@ def test_activity_grant_stores_only_a_hash_and_expires(tmp_path, monkeypatch):
 
 
 def test_officer_can_search_and_correct_but_not_administer(isolated):
-    officer = add_member("Desk Officer", "officer.desk@register.test", "officer")
-    headers = _headers(officer["token"])
+    officer = desk_member("officer.desk@register.test", "officer")
+    headers = officer["headers"]
     email = "naree@citizen.asia"
     uin = _enroll("Naree Somsak", email)
 
@@ -235,12 +242,7 @@ def test_officer_can_search_and_correct_but_not_administer(isolated):
     denied_staff = client.post(
         "/api/staff",
         headers=headers,
-        json={
-            "name": "Extra Officer",
-            "email": "extra.officer@register.test",
-            "role": "officer",
-            "reason": "New desk officer for the registry window",
-        },
+        json={"uin": "5019732071", "role": "officer", "reason": "New desk officer for the registry window"},
     )
     assert denied_staff.status_code == 403
 
@@ -250,9 +252,50 @@ def test_officer_can_search_and_correct_but_not_administer(isolated):
     _permanent("login", officer["email"], "Disable login after a desk review")
 
 
-def test_admin_manages_staff_face_and_all_checks(isolated):
-    admin = add_member("Desk Admin", "admin.desk@register.test", "admin")
-    headers = _headers(admin["token"])
+class FakeStaffKeycloak:
+    """Keycloak realm users with a login (username = UIN) and their staff role."""
+
+    def __init__(self, users: dict[str, str]):
+        self.users = users
+        self.roles: dict[str, str] = {}
+        self.down = False
+
+    def list_staff(self):
+        if self.down:
+            return None
+        return [{"uin": uin, "name": self.users[uin], "role": role} for uin, role in self.roles.items()]
+
+    def set_staff_role(self, uin, role):
+        if self.down:
+            return "unavailable"
+        if uin not in self.users:
+            return "no-login"
+        if role is None:
+            self.roles.pop(uin, None)
+        else:
+            self.roles[uin] = role
+        return "ok"
+
+
+def test_admin_cannot_change_their_own_role(isolated, monkeypatch):
+    keycloak = FakeStaffKeycloak({"5019732071": "Khin Admin"})
+    monkeypatch.setattr("register_id.api.get_keycloak_client", lambda: keycloak)
+    monkeypatch.setattr(
+        "register_id.api.authorize",
+        lambda *args, **kwargs: RoleDecision(True, role="admin", actor="5019732071"),
+    )
+    body = {"reason": "Step down from the admin role today"}
+    own = client.request("DELETE", "/api/staff/5019732071", json=body)
+    assert own.status_code == 409
+    assert "own role" in own.json()["detail"]
+    own = client.post("/api/staff/5019732071/role", json={"role": "officer", **body})
+    assert own.status_code == 409
+    assert keycloak.roles == {}
+
+
+def test_admin_manages_staff_face_and_all_checks(isolated, monkeypatch):
+    admin = desk_member("admin.desk@register.test", "admin")
+    headers = admin["headers"]
     uin = _uin()
     uin = _enroll("Chai Wit", "chai@citizen.asia")
 
@@ -264,51 +307,45 @@ def test_admin_manages_staff_face_and_all_checks(isolated):
     assert deleted.status_code == 200
     assert deleted.json()["faceDeleted"] is True
 
-    created = client.post(
-        "/api/staff",
-        headers=headers,
-        json={
-            "name": "New Officer",
-            "email": "new.officer@register.test",
-            "role": "officer",
-            "reason": "New desk officer for the registry window",
-        },
-    )
+    keycloak = FakeStaffKeycloak({"5019732071": "Niko Desk"})
+    monkeypatch.setattr("register_id.api.get_keycloak_client", lambda: keycloak)
+    reason = "New desk officer for the registry window"
+
+    created = client.post("/api/staff", headers=headers, json={"uin": "5019732071", "role": "officer", "reason": reason})
     assert created.status_code == 200
-    member = created.json()
-    assert member["role"] == "officer"
-    assert member["token"]
-    assert "token_hash" not in member
+    assert created.json() == {"uin": "5019732071", "role": "officer"}
+    assert client.get("/api/staff", headers=headers).json() == [
+        {"uin": "5019732071", "name": "Niko Desk", "role": "officer"}
+    ]
 
     promoted = client.post(
-        f"/api/staff/{member['id']}/role",
+        "/api/staff/5019732071/role",
         headers=headers,
         json={"role": "admin", "reason": "Promote officer to admin for the desk"},
     )
     assert promoted.status_code == 200
-    assert promoted.json()["role"] == "admin"
-    assert "token" not in promoted.json()
+    assert keycloak.roles["5019732071"] == "admin"
+
+    no_login = client.post("/api/staff", headers=headers, json={"uin": "4000000001", "role": "officer", "reason": reason})
+    assert no_login.status_code == 404
+    assert "no login" in no_login.json()["detail"]
+    not_digits = client.post("/api/staff", headers=headers, json={"uin": "abc", "role": "officer", "reason": reason})
+    assert not_digits.status_code == 422
 
     removed = client.request(
         "DELETE",
-        f"/api/staff/{member['id']}",
+        "/api/staff/5019732071",
         headers=headers,
         json={"reason": "Officer left the registry desk"},
     )
     assert removed.status_code == 200
     assert removed.json()["removed"] is True
-    missing = client.request(
-        "DELETE",
-        f"/api/staff/{member['id']}",
-        headers=headers,
-        json={"reason": "Officer left the registry desk"},
-    )
-    assert missing.status_code == 404
+    assert client.get("/api/staff", headers=headers).json() == []
 
-    directory = client.get("/api/staff", headers=headers)
-    assert directory.status_code == 200
-    assert all(row["id"] != member["id"] for row in directory.json())
-    assert all("token" not in row for row in directory.json())
+    keycloak.down = True
+    assert client.get("/api/staff", headers=headers).status_code == 503
+    down = client.post("/api/staff", headers=headers, json={"uin": "5019732071", "role": "officer", "reason": reason})
+    assert down.status_code == 503
 
     listing = client.get("/api/checks", headers=headers)
     assert listing.status_code == 200
@@ -316,14 +353,15 @@ def test_admin_manages_staff_face_and_all_checks(isolated):
 
     log_text = json.dumps(list_events())
     assert admin["token"] not in log_text
-    assert member["token"] not in log_text
-    added = _permanent("add_staff", admin["email"], "New desk officer for the registry window")
-    assert added["uin"] == "staff"
-    assert member["id"] in added["detail"]
-    assert member["token"] not in added["detail"]
-    _permanent("set_role", admin["email"], "Promote officer to admin for the desk")
+    given = [e for e in list_events() if e.get("action") == "set_role" and e.get("result") == "success"]
+    assert [(e["uin"], e["reason"], e["retention"]) for e in given] == [
+        ("5019732071", reason, "permanent"),
+        ("5019732071", "Promote officer to admin for the desk", "permanent"),
+    ]
+    failed = [e for e in list_events() if e.get("action") == "set_role" and e.get("result") == "failure"]
+    assert [e["detail"] for e in failed] == ["no login user", "keycloak unavailable"]
     removed_event = _permanent("remove_staff", admin["email"], "Officer left the registry desk")
-    assert member["id"] in removed_event["detail"]
+    assert removed_event["uin"] == "5019732071"
     _permanent("delete_face", admin["email"], "Remove a face that is no longer valid")
 
 
@@ -334,13 +372,12 @@ def test_authenticate_writes_a_permanent_check_without_the_descriptor(isolated):
     body = _authenticate(uin, probe)
     assert body["verified"] is True
     assert body["checkId"].startswith("chk_")
-    assert body["activityToken"]
+    assert not body.get("activityToken")
     assert body["jwtToken"] is None
 
     text = json.dumps(list_events())
     assert json.dumps(probe) not in text
     assert _image(uin) not in text
-    assert body["activityToken"] not in text
     checks = [event for event in list_events() if event.get("kind") == "authenticate" and event.get("uin") == uin]
     assert checks
     event = checks[-1]
@@ -353,6 +390,12 @@ def test_authenticate_writes_a_permanent_check_without_the_descriptor(isolated):
     assert "reasonCode" not in event
     assert event["network"] == "198.51.100.10"
     assert event["browser"] == "DeskCheck/1.0"
+    assert event["service"] == "prove"
+
+    login = _authenticate(uin, _noisy(base, 9), login=True)
+    assert login["activityToken"]
+    assert login["activityToken"] not in json.dumps(list_events())
+    assert list_events()[-1]["service"] == "login"
 
 
 def test_camera_attempt_with_an_empty_uin_is_stored(isolated):
@@ -394,9 +437,9 @@ def test_citizen_activity_token_can_dispute_only_their_check(isolated):
     own_uin = _enroll_descriptor("own@citizen.asia", [first])["uin"]
     other_uin = _enroll_descriptor("other@citizen.asia", [second])["uin"]
 
-    matched = _authenticate(own_uin, _noisy(first, 13))
-    missed = _authenticate(own_uin, second)
-    other = _authenticate(other_uin, _noisy(second, 14))
+    matched = _authenticate(own_uin, _noisy(first, 13), login=True)
+    missed = _authenticate(own_uin, second, login=True)
+    other = _authenticate(other_uin, _noisy(second, 14), login=True)
     assert matched["verified"] is True
     assert missed["verified"] is False
     assert matched["activityToken"]
@@ -445,3 +488,34 @@ def test_citizen_activity_token_can_dispute_only_their_check(isolated):
     assert disputes[-1]["reason"] == "I did not stand at that desk"
     assert disputes[-1]["checkId"] == matched["checkId"]
     assert disputes[-1]["actor"] == "citizen"
+
+
+def test_staff_cannot_lock_out_themselves_or_other_staff(isolated, monkeypatch):
+    """Staff are citizens with a role: the Desk must not turn off a staff login or face by mistake."""
+    staff_uin = _enroll("Admin Person", "admin.person@citizen.asia")
+    citizen = _enroll("Plain Citizen", "plain@citizen.asia")
+    monkeypatch.setattr(
+        "register_id.keycloak.KeycloakBridgeClient.staff_role",
+        lambda self, uin: "admin" if uin == staff_uin else "",
+    )
+    off = {"disabled": True, "reason": "Disable login after a desk review"}
+
+    def as_actor(actor, role):
+        monkeypatch.setattr(
+            "register_id.api.authorize",
+            lambda *args, **kwargs: RoleDecision(True, role=role, actor=actor),
+        )
+
+    as_actor("officer-uin-1", "officer")
+    blocked = client.post(f"/api/citizens/{staff_uin}/login-disabled", json=off)
+    assert blocked.status_code == 403
+    assert client.post(f"/api/citizens/{citizen}/login-disabled", json=off).status_code == 200
+
+    as_actor(staff_uin, "admin")
+    own = client.post(f"/api/citizens/{staff_uin}/login-disabled", json=off)
+    assert own.status_code == 409
+    own_face = client.post(f"/api/citizens/{staff_uin}/delete-face", json={"reason": "Remove a face that is no longer valid"})
+    assert own_face.status_code == 409
+
+    as_actor("another-admin", "admin")
+    assert client.post(f"/api/citizens/{staff_uin}/login-disabled", json=off).status_code == 200

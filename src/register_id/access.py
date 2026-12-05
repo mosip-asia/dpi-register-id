@@ -1,10 +1,10 @@
 """Authorization for staff and operator routes.
 
-A caller is a Keycloak desk session, a staff-directory bearer token, or the
+A caller is a Keycloak desk session (a Staff login with ID number + face) or the
 shared REGISTER_ID_OPERATOR_TOKEN. The shared token's role is
 REGISTER_ID_OPERATOR_ROLE. Valid roles are reader, officer, and admin.
-``reader`` exists only on that shared token. Keycloak desk login and the
-staff directory accept officer and admin. This module does not open the
+``reader`` exists only on that shared token. A desk session carries the
+Keycloak realm role officer or admin. This module does not open the
 identity database and does not build an HTTP response.
 
 Citizen activity uses a separate grant and is not a role here. See docs/access.md.
@@ -86,13 +86,11 @@ def authorize(
     desk_session_id: str | None = None,
 ) -> RoleDecision:
     """
-    Accept a Keycloak desk session, the configured operator token, or a staff bearer token.
+    Accept a Keycloak desk session or the configured operator token.
 
     Desk sessions come from Keycloak hosted login and carry officer or admin.
     A header that matches REGISTER_ID_OPERATOR_TOKEN is decided by require_role,
-    including actor set to that configured role. Any other bearer token is looked
-    up in the staff directory. A staff role inside allowed succeeds with
-    actor set to the member email. A known staff role outside allowed is 403.
+    including actor set to that configured role. A desk role outside allowed is 403.
     Anything else is 401. The token is not written to a log.
     """
     allowed_roles = {role.strip().lower() for role in allowed}
@@ -122,22 +120,4 @@ def authorize(
     if expected and presented and hmac.compare_digest(presented, expected):
         return require_role(authorization_header, allowed)
 
-    if not presented:
-        return RoleDecision(ok=False, reason="invalid operator token", status_code=401)
-
-    from register_id.staff import authenticate_token
-
-    member = authenticate_token(presented)
-    if member is None:
-        return RoleDecision(ok=False, reason="invalid operator token", status_code=401)
-
-    role = str(member["role"]).strip().lower()
-    if role not in allowed_roles:
-        return RoleDecision(
-            ok=False,
-            role=role,
-            reason=f"operator role '{role}' is not allowed",
-            status_code=403,
-        )
-    email = str(member["email"])
-    return RoleDecision(ok=True, role=role, actor=email)
+    return RoleDecision(ok=False, reason="invalid operator token", status_code=401)

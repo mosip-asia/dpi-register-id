@@ -9,7 +9,6 @@ import pytest
 import requests
 
 import register_id.keycloak as keycloak
-from register_id.models import CredentialResponse
 
 CITIZEN_PASSWORD = "citizen-only-secret"
 ADMIN_PASSWORD = "admin-only-secret"
@@ -92,11 +91,7 @@ def test_provision_result_is_boolean_compatible():
     assert bool(failed) is False
     assert created.ok is True and created.created is True and created.detail == "created"
     assert failed.ok is False and failed.created is False
-
-    accepted = CredentialResponse(status="SUCCESS", uin=UIN, keycloakProvisioned=created)
-    rejected = CredentialResponse(status="SUCCESS", uin=UIN, keycloakProvisioned=failed)
-    assert accepted.keycloakProvisioned is True
-    assert rejected.keycloakProvisioned is False
+    assert int(created) == 1 and int(failed) == 0
 
 
 def test_create_sends_password_only_as_credential_and_omits_biometrics(monkeypatch):
@@ -389,6 +384,38 @@ def test_service_account_token_uses_the_application_realm(monkeypatch, caplog):
     assert secret not in caplog.text
 
 
+def test_face_login_accepts_staff_and_rejects_disabled_or_email_usernames(monkeypatch):
+    def post(url, data=None, json=None, headers=None, timeout=None):
+        if url.endswith("/protocol/openid-connect/token"):
+            return FakeResponse(200, {"access_token": ADMIN_TOKEN})
+        raise AssertionError(f"unexpected POST {url}")
+
+    users = {
+        "citizen": user_record([UIN], username=UIN) | {"enabled": True},
+        "officer": user_record([UIN], username=UIN, user_id="officer-1") | {"enabled": True},
+        "disabled": user_record([UIN], username=UIN) | {"enabled": False},
+        "email": user_record([UIN], username="officer1@example.com") | {"enabled": True},
+    }
+    current = "citizen"
+
+    def get(url, params=None, headers=None, timeout=None):
+        if url.endswith("/users"):
+            return FakeResponse(200, [users[current]])
+        raise AssertionError(url)
+
+    monkeypatch.setattr(keycloak.requests, "post", post)
+    monkeypatch.setattr(keycloak.requests, "get", get)
+    bridge = make_client()
+    assert bridge.citizen_login_username(UIN) == keycloak.CitizenLoginLookup("ready", UIN)
+    # Officers and admins are citizens with a role. They log in the same way.
+    current = "officer"
+    assert bridge.citizen_login_username(UIN) == keycloak.CitizenLoginLookup("ready", UIN)
+    current = "disabled"
+    assert bridge.citizen_login_username(UIN).status == "rejected"
+    current = "email"
+    assert bridge.citizen_login_username(UIN).status == "rejected"
+
+
 def _scalar_items(value: Any, key: str = ""):
     if isinstance(value, dict):
         for child_key, child in value.items():
@@ -398,3 +425,115 @@ def _scalar_items(value: Any, key: str = ""):
             yield from _scalar_items(child, key)
     else:
         yield key, value
+
+
+def test_face_login_user_has_no_password(monkeypatch):
+    calls: list[dict] = []
+
+    def post(url: str, data=None, json=None, headers=None, timeout=None):
+        if url.endswith("/protocol/openid-connect/token"):
+            return FakeResponse(200, {"access_token": ADMIN_TOKEN})
+        calls.append(json)
+        return FakeResponse(201)
+
+    monkeypatch.setattr(keycloak.requests, "post", post)
+    result = make_client().provision_citizen(UIN, FULL_NAME, "", None)
+
+    assert result.ok is True
+    assert calls[0]["username"] == UIN
+    assert calls[0]["attributes"] == {"uin": [UIN]}
+    assert "credentials" not in calls[0]
+    assert "email" not in calls[0]
+
+
+class FakeRealm:
+    """A realm with users, realm roles, and role mappings, behind the admin API."""
+
+    ROLES = {name: {"id": f"role-{name}", "name": name} for name in ("officer", "admin", "offline_access")}
+
+    def __init__(self, users: list[dict[str, Any]], held: dict[str, set[str]]):
+        self.users = users
+        self.held = held
+        self.calls: list[tuple[str, str]] = []
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        realm = "http://keycloak.test/auth/admin/realms/mosip"
+
+        def get(url, params=None, headers=None, timeout=None):
+            self.calls.append(("get", url))
+            if url == f"{realm}/users":
+                if params and "username" in params:
+                    return FakeResponse(200, [u for u in self.users if u["username"] == params["username"]])
+                first, size = int(params["first"]), int(params["max"])
+                return FakeResponse(200, self.users[first:first + size])
+            user_id = url.split("/users/")[1].split("/")[0]
+            mine = self.held.setdefault(user_id, set())
+            if url.endswith("/available"):
+                return FakeResponse(200, [r for n, r in self.ROLES.items() if n not in mine])
+            return FakeResponse(200, [self.ROLES[n] for n in sorted(mine)])
+
+        def post(url, data=None, json=None, headers=None, timeout=None):
+            if url.endswith("/protocol/openid-connect/token"):
+                return FakeResponse(200, {"access_token": ADMIN_TOKEN})
+            self.calls.append(("post", url))
+            user_id = url.split("/users/")[1].split("/")[0]
+            self.held.setdefault(user_id, set()).update(r["name"] for r in json)
+            return FakeResponse(204)
+
+        def delete(url, json=None, headers=None, timeout=None):
+            self.calls.append(("delete", url))
+            user_id = url.split("/users/")[1].split("/")[0]
+            self.held[user_id] -= {r["name"] for r in json}
+            return FakeResponse(204)
+
+        monkeypatch.setattr(keycloak.requests, "get", get)
+        monkeypatch.setattr(keycloak.requests, "post", post)
+        monkeypatch.setattr(keycloak.requests, "delete", delete)
+
+
+def face_user(uin: str, user_id: str, first: str = "Khin", enabled: bool = True) -> dict[str, Any]:
+    return {"id": user_id, "username": uin, "firstName": first, "lastName": "Test",
+            "enabled": enabled, "attributes": {"uin": [uin]}}
+
+
+def test_staff_list_pages_through_users_and_keeps_face_login_staff(monkeypatch):
+    users = [face_user(f"50{n:08d}", f"u{n}") for n in range(150)]
+    users.append({"id": "old", "username": "officer1@register.test", "enabled": True, "attributes": {}})
+    held = {"u3": {"officer"}, "u120": {"admin", "officer"}, "old": {"officer"}}
+    realm = FakeRealm(users, held)
+    realm.install(monkeypatch)
+    staff = make_client().list_staff()
+    assert staff == [
+        {"uin": "5000000120", "name": "Khin Test", "role": "admin"},
+        {"uin": "5000000003", "name": "Khin Test", "role": "officer"},
+    ]
+    assert not any("old/role-mappings" in url for _, url in realm.calls)
+
+
+def test_set_staff_role_keeps_one_role_and_removes_both(monkeypatch):
+    realm = FakeRealm([face_user(UIN, "u1")], {"u1": {"officer", "offline_access"}})
+    realm.install(monkeypatch)
+    client = make_client()
+    assert client.set_staff_role(UIN, "admin") == "ok"
+    assert realm.held["u1"] == {"admin", "offline_access"}
+    assert client.set_staff_role(UIN, "admin") == "ok"
+    assert client.set_staff_role(UIN, None) == "ok"
+    assert realm.held["u1"] == {"offline_access"}
+
+
+@pytest.mark.parametrize("user", [
+    None,
+    face_user(UIN, "u1", enabled=False),
+    {"id": "u1", "username": UIN, "enabled": True, "attributes": {}},
+])
+def test_set_staff_role_needs_an_enabled_face_login_user(monkeypatch, user):
+    realm = FakeRealm([user] if user else [], {})
+    realm.install(monkeypatch)
+    assert make_client().set_staff_role(UIN, "officer") == "no-login"
+    assert not any(method != "get" for method, _ in realm.calls)
+
+
+def test_staff_roles_without_keycloak_are_unavailable():
+    client = make_client(base_url="")
+    assert client.list_staff() is None
+    assert client.set_staff_role(UIN, "officer") == "unavailable"

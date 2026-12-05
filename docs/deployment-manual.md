@@ -26,11 +26,13 @@ This chart does not create clients, roles, or secrets. The Kit creates them in t
 
 **IDRepo client.** Confidential client, `client_credentials` only. `keycloak.idrepoClientId` is the client id. `IDREPO_CLIENT_SECRET` is the matching key in `existingSecret`. The process posts that pair to `{KEYCLOAK_INTERNAL_URL}/realms/{realm}/protocol/openid-connect/token` and sends the access token to IDRepo as `Cookie: Authorization=<token>`. Give the service account the MOSIP roles `REGISTRATION_PROCESSOR` and `ID_REPOSITORY`. IDRepo rejects a token that does not carry them.
 
-**Admin client.** Confidential client, `client_credentials` only. `keycloak.adminClientId` is the client id. `KEYCLOAK_ADMIN_CLIENT_SECRET` is the matching key in `existingSecret`. Assign only the realm-management roles `manage-users` and `view-users`. The process uses this account to create the citizen user after enrolment. It does not use the master realm or a password grant.
+**Admin client.** Confidential client, `client_credentials` only. `keycloak.adminClientId` is the client id. `KEYCLOAK_ADMIN_CLIENT_SECRET` is the matching key in `existingSecret`. Assign only the realm-management roles `manage-users` and `view-users`. The process uses this account to create the citizen login user after enrolment (username = UIN, no password), to give and take the `officer` and `admin` realm roles from the Admin page, and to turn a login on or off from the Desk. It does not use the master realm or a password grant.
+
+**Face login.** Everyone logs in with ID number + face through a Keycloak plug-in. The plug-in, its flow binding, and the `uin` token mapper are set up on the Kit's Keycloak after deploy. Follow [kit-face-login.md](kit-face-login.md).
 
 **Login client.** This is the browser client, `keycloak.oidcClientId`. The flow is authorization code with PKCE (S256). Valid redirect URIs must include the citizen callback `https://register.<domain>/api/login/callback` and the staff callback `https://register.<domain>/api/desk/login/callback` (or set `KEYCLOAK_DESK_REDIRECT_URI`). Leave `KEYCLOAK_OIDC_CLIENT_SECRET` empty for a public PKCE client. A non-empty secret makes the token exchange send that secret.
 
-Desk officers and admins sign in through that same client. Keycloak shows the hosted username (prefer email) and password form. Realm roles must include `officer` or `admin`. The app stores an HttpOnly desk session cookie after the callback. `REGISTER_ID_OPERATOR_TOKEN` remains for automation. `operatorRole` is `reader`, `officer`, or `admin`. `reader` can list and read. `officer` and `admin` match the desk roles in [access.md](access.md). An empty token denies the bearer path only.
+Desk officers and admins sign in through that same client, with ID number + face like citizens. Their Keycloak username is their UIN. Realm roles must include `officer` or `admin`; the Keycloak admin console gives them. The app stores an HttpOnly desk session cookie after the callback. `REGISTER_ID_OPERATOR_TOKEN` remains for automation. `operatorRole` is `reader`, `officer`, or `admin`. `reader` can list and read. `officer` and `admin` match the desk roles in [access.md](access.md). An empty token denies the bearer path only.
 
 ### Redis
 
@@ -95,6 +97,7 @@ Helm has no defaults for application settings. An empty value fails `helm templa
 | `SMTP_PORT` / `smtp.port` | SMTP port | Yes | No | `587` | app: `587` when a host is set |
 | `SMTP_USER` / `smtp.user` | SMTP username, or `off` | Yes | No | `registrar@example.net` | optional |
 | `SMTP_PASSWORD` | SMTP password | Key must exist | Yes | from the Kit | optional |
+| `FACE_LOGIN_REDEEM_SECRET` | Shared with the Keycloak face-login plug-in ("Redeem secret"). Keycloak sends it when it redeems a face-login code | Key must exist | Yes | long random string | empty: every face login is refused |
 | `SMTP_STARTTLS` / `smtp.starttls` | STARTTLS. `false`, `0`, `no`, or `off` disables it | Yes | No | `true` | app: on when unset |
 | `image.registry` | Registry the Kit can pull | Yes | No | `docker.io` | chart file: `ghcr.io` |
 | `image.repository` | Image repository | Yes | No | `mosip-asia/dpi-register-id` | chart file: `mosip-asia/dpi-register-id` |
@@ -113,7 +116,7 @@ Helm has no defaults for application settings. An empty value fails `helm templa
 | `KEYCLOAK_PORT` | Host port of local Keycloak | Local only | No | `8080` | local |
 | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Local mock IDRepo database. The pod does not use them | Local only | `POSTGRES_PASSWORD` is a secret | `localhost` | local |
 
-`existingSecret` must contain every secret key in the table, including the ones whose value is empty: `REDIS_URL`, `APPLICATION_STORE_KEY`, `DJANGO_SECRET_KEY`, `IDREPO_CLIENT_SECRET`, `KEYCLOAK_ADMIN_CLIENT_SECRET`, `KEYCLOAK_OIDC_CLIENT_SECRET`, `REGISTER_ID_OPERATOR_TOKEN`, `EMAIL_PASSWORD`, `SMTP_PASSWORD`. A missing key keeps the pod from starting.
+`existingSecret` must contain every secret key in the table, including the ones whose value is empty: `REDIS_URL`, `APPLICATION_STORE_KEY`, `DJANGO_SECRET_KEY`, `IDREPO_CLIENT_SECRET`, `KEYCLOAK_ADMIN_CLIENT_SECRET`, `KEYCLOAK_OIDC_CLIENT_SECRET`, `REGISTER_ID_OPERATOR_TOKEN`, `EMAIL_PASSWORD`, `SMTP_PASSWORD`, `FACE_LOGIN_REDEEM_SECRET`. A missing key keeps the pod from starting.
 
 ## Deploy with Helm (Kit)
 
@@ -190,9 +193,9 @@ docker compose up -d --build
 | `http://localhost:8081` | Mock IDRepo and UIN generator |
 | `http://localhost:8080` | Local Keycloak |
 
-Staff in the portal opens `GET /api/desk/login/start`, which sends the browser to `http://localhost:8080/realms/mosip/protocol/openid-connect/auth`. Local Keycloak 24 has no `/auth` prefix. The client is `register-id`. The redirect is `http://localhost:8000/api/desk/login/callback`. After sign-in, an officer continues to `/desk` and an admin continues to `/admin`.
+Staff in the portal opens `GET /api/desk/login/start`, which sends the browser to `http://localhost:8080/auth/realms/mosip/protocol/openid-connect/auth`. Local Keycloak is 16.1.1, the same version as the Kit, and serves under `/auth`. The client is `register-id`. The redirect is `http://localhost:8000/api/desk/login/callback`. After sign-in, an officer continues to `/desk` and an admin continues to `/admin`.
 
-That container is `start-dev` with no saved realm. Recreating it leaves only `master`. The staff URL then returns 404 and the body `Realm does not exist`, which the browser shows as page not found. The app URL is not the broken part. Restore realm `mosip`, the public client `register-id` with PKCE S256, the citizen and desk callback URIs, web origin `http://localhost:8000`, realm roles `officer` and `admin`, and the local users `officer@example.com` and `admin@example.com`. The Kit still uses `https://iam.<domain>/auth`. Do not copy this local base into the chart.
+That container keeps its data in the `keycloak_data` volume, so a restart keeps realm `mosip`. Removing the volume leaves only `master`. The staff URL then returns 404 and the body `Realm does not exist`, which the browser shows as page not found. The app URL is not the broken part. Restore realm `mosip`, the public client `register-id` with PKCE S256, the citizen and desk callback URIs, web origin `http://localhost:8000`, and realm roles `officer` and `admin`. Then run `uv run python scripts/keycloak_face_login.py` to install and bind face login. The Kit uses `https://iam.<domain>/auth`. Do not copy the local host into the chart.
 
 An optional Traefik overlay is also local only. See the legacy note in [`deployment.md`](deployment.md). Do not point a Kit environment at these hostnames.
 

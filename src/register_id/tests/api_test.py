@@ -413,48 +413,22 @@ def test_enroll_rejects_password_and_client_embedding():
     assert with_embedding.status_code == 422
 
 
-def test_api_credentials_issue_after_enroll():
-    uin = "9876-5432-1400"
-    password = "CitizenChosenPass9"
-    image = _data_url(b"credential-portrait-bytes")
-
-    short = client.post("/api/credentials", json={"uin": uin, "password": "short"})
-    assert short.status_code == 422
-
-    missing = client.post(
-        "/api/credentials",
-        json={"uin": "9876-5432-1499", "password": password, "credentialTicket": "not-the-enrol-ticket"},
-    )
-    assert missing.status_code == 401
-
+def test_password_setup_is_gone_and_enrol_gives_no_password_ticket():
+    """Everyone logs in with ID number + face, so the old password step is removed."""
     enroll_res = client.post(
         "/api/enroll",
         headers=enroll_headers(),
         json={
-            "fullName": "Credential Citizen",
-            "email": "credential@citizen.asia",
-            "faceImage": image,
+            "fullName": "Face Only Citizen",
+            "email": "face.only@citizen.asia",
+            "faceImage": _data_url(b"face-only-portrait-bytes"),
             "consent": _consent(),
         },
     )
     assert enroll_res.status_code == 200
-    assert "keycloakProvisioned" not in enroll_res.json()
-    uin = enroll_res.json()["uin"]
-
-    issued = client.post(
-        "/api/credentials",
-        json={
-            "uin": uin,
-            "password": password,
-            "credentialTicket": enroll_res.json()["credentialTicket"],
-        },
-    )
-    assert issued.status_code == 502
-    assert "Keycloak did not store the login" in issued.json()["detail"]
-
-    stored = IDRepoClient(enable_inprocess_fallback=True).get_identity(uin)
-    assert stored is not None
-    assert password not in json.dumps(stored)
+    assert "credentialTicket" not in enroll_res.json()
+    gone = client.post("/api/credentials", json={"uin": enroll_res.json()["uin"], "password": "CitizenChosenPass9"})
+    assert gone.status_code in (404, 405)
 
 
 def _enroll_body(uin: str, *, accepted: bool = True) -> dict:
@@ -794,3 +768,73 @@ def test_enroll_refuses_values_the_mosip_identity_schema_rejects():
     ok = EnrollRequest.model_validate({**base, "phone": "0812345678", "referenceIdentityNumber": "1234567890",
                                        "postalCode": "10200"})
     assert ok.phone == "0812345678"
+
+
+def test_api_enroll_makes_the_face_login_user_without_a_password(monkeypatch):
+    made: list[dict] = []
+
+    class FakeKeycloak:
+        def provision_citizen(self, **kwargs):
+            made.append(kwargs)
+            from register_id.keycloak import ProvisionResult
+
+            return ProvisionResult(True, True, "created")
+
+    monkeypatch.setattr("register_id.api.get_keycloak_client", lambda: FakeKeycloak())
+    response = client.post(
+        "/api/enroll",
+        headers=enroll_headers(),
+        json={
+            "fullName": "Face Login Citizen",
+            "email": "face.login@citizen.asia",
+            "faceImage": _data_url(b"face-login-portrait-bytes"),
+            "consent": _consent(),
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["loginReady"] is True
+    assert len(made) == 1
+    assert made[0]["uin"] == response.json()["uin"]
+    assert made[0]["password"] is None
+    assert made[0]["email"] == ""
+
+
+def test_api_enroll_login_not_ready_when_keycloak_409_is_not_this_uin(monkeypatch):
+    from register_id.keycloak import CitizenLoginLookup, ProvisionResult
+
+    class ClashKeycloak:
+        def provision_citizen(self, **kwargs):
+            return ProvisionResult(False, False, "account already exists")
+
+        def citizen_login_username(self, uin):
+            return CitizenLoginLookup("rejected")
+
+    monkeypatch.setattr("register_id.api.get_keycloak_client", lambda: ClashKeycloak())
+    response = client.post(
+        "/api/enroll",
+        headers=enroll_headers(),
+        json={
+            "fullName": "Clash Citizen",
+            "email": "clash@citizen.asia",
+            "faceImage": _data_url(b"clash-portrait-bytes"),
+            "consent": _consent(),
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["loginReady"] is False
+
+
+def test_api_enroll_still_succeeds_when_keycloak_is_down():
+    # conftest points the shared Keycloak client at no Keycloak.
+    response = client.post(
+        "/api/enroll",
+        headers=enroll_headers(),
+        json={
+            "fullName": "No Keycloak Citizen",
+            "email": "no.keycloak@citizen.asia",
+            "faceImage": _data_url(b"no-keycloak-portrait-bytes"),
+            "consent": _consent(),
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["loginReady"] is False
