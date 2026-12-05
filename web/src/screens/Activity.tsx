@@ -32,6 +32,13 @@ function citizenLine(check: IdentityCheck) {
   return result;
 }
 
+/** Which door a face check came through. Older rows have no label. */
+function viaLabel(check: IdentityCheck) {
+  if (check.via === "login") return "Log in to My ID";
+  if (check.via === "prove") return "Face check by a service";
+  return "";
+}
+
 function isAuthenticate(check: IdentityCheck) {
   return eventName(check) === "authenticate";
 }
@@ -142,10 +149,10 @@ export function Activity() {
 
   if (!token || mismatch) {
     return (
-      <Frame wide title="My activity" lede="Prove your ID to see who checked it.">
+      <Frame wide title="My activity" lede="Log in to My ID to see who checked your ID.">
         <div className="dash-actions">
-          <Link to="/prove" className="primary">
-            Prove your ID
+          <Link to="/id" className="primary">
+            Open My ID
           </Link>
         </div>
       </Frame>
@@ -183,9 +190,6 @@ export function Activity() {
             </Link>
           ) : null}
           {ownId ? <UpdateDetailsControl /> : null}
-          <Link to="/prove" className="primary">
-            Prove this ID
-          </Link>
         </div>
 
         <dl className="dash-stats">
@@ -205,7 +209,7 @@ export function Activity() {
 
         {error ? (
           <p className="note" role="alert">
-            {error} <Link to="/prove">Prove your ID</Link>
+            {error} <Link to="/id">Log in again</Link>
           </p>
         ) : null}
         {askWasThisYou ? (
@@ -232,6 +236,7 @@ export function Activity() {
                     <div>
                       <p>{citizenLine(check)}</p>
                       <p className="dash-meta">
+                        {viaLabel(check) ? `${viaLabel(check)} · ` : ""}
                         {formatWhen(check.when)}
                         {check.device ? ` · ${check.device}` : ""}
                         {disputed ? " · You reported this" : ""}

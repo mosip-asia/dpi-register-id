@@ -20,11 +20,12 @@ const enrollSteps = [
 export const enrollStepCount = enrollSteps.length;
 
 const proveSteps = [
-  { name: "Service", to: "/prove" },
   { name: "Your ID", to: "/prove/id" },
   { name: "Face check", to: "/prove/check" },
   { name: "Result", to: "/prove/verified" },
 ] as const;
+
+export const proveStepCount = proveSteps.length;
 
 export function Frame({
   stepIndex,
@@ -47,7 +48,7 @@ export function Frame({
 }) {
   const reduce = useReducedMotion();
   const flow = useFlow();
-  const steps = stepCount === 4 ? proveSteps : stepCount === enrollStepCount ? enrollSteps : [];
+  const steps = stepCount === proveStepCount ? proveSteps : stepCount === enrollStepCount ? enrollSteps : [];
   const pastEnd = Boolean(stepIndex && steps.length > 0 && stepIndex > steps.length);
   const phoneStep =
     stepIndex && stepCount && stepIndex <= stepCount
@@ -249,9 +250,8 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
         <nav className="app-nav" aria-label="Portal">
           <Link to="/enroll/consent">Enroll</Link>
-          {/* My ID needs a login with ID number + face. The page sends you to Log in. */}
+          {/* My ID asks for a login with ID number + face when needed. */}
           <Link to="/id">My ID</Link>
-          {staff ? null : <a href="/api/login/start?return=/id">Log in</a>}
           <Link to="/staff" aria-current={staff ? "page" : undefined}>
             Staff
           </Link>

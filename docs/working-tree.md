@@ -125,7 +125,7 @@ Going back after a clear does not restore the visit. The flow listens for a rest
 
 ### Verification upload
 
-On **Which ID is yours?**, **Continue** asks `POST /api/prove/lookup` before it leaves the page. An unknown number stays there with "No ID with that number." A lookup that fails stays there with "The ID could not be checked. Try again." Neither opens the camera, and no face check is recorded. A number the registry has continues to the face check. That page asks the same lookup before it requests a challenge, so opening the face-check address with an unknown number still does not start the camera. After a scan, a registry miss is still "No ID with that number."
+On **Check your face matches your ID** (`/prove/id`), **Continue** asks `POST /api/prove/lookup` before it leaves the page. An unknown number stays there with "No ID with that number." A lookup that fails stays there with "The ID could not be checked. Try again." Neither opens the camera, and no face check is recorded. A number the registry has continues to the face check. That page asks the same lookup before it requests a challenge, so opening the face-check address with an unknown number still does not start the camera. After a scan, a registry miss is still "No ID with that number."
 
 **Upload QR code** reads an image with `jsqr`. A registration number is 8–16 digits, with optional hyphen groups. A match fills the ID field. The person can still type the number. The QR only chooses which record is compared. The same lookup runs when they continue.
 
@@ -169,7 +169,7 @@ This is the citizen session only. Officer corrections on the desk still use `POS
 
 Activity is a login for one registration number. The portal shows that person's card and that person's checks, and it does not show them for a number that was only typed or only failed a face check.
 
-`proveUin` in `web/src/flow.tsx` is the number on **Which ID is yours?**. `uin` is the number this session was issued. **Use this ID** copies the issued number into `proveUin`. Changing the typed number does not replace the issued number, the issued name, or the card. It drops the activity grant and the previous face-check result. The face check compares `proveUin` only. A response that arrives after the number has changed is ignored.
+`proveUin` in `web/src/flow.tsx` is the number on **Check your face matches your ID**. `uin` is the number this session was issued. **Use this ID** copies the issued number into `proveUin`. Changing the typed number does not replace the issued number, the issued name, or the card. It drops the previous face-check result. It does not touch the My ID login or its activity grant. The face check compares `proveUin` only. A response that arrives after the number has changed is ignored.
 
 `POST /api/enroll` does not return `activityToken`. `POST /api/authenticate` returns one only when a face was compared and matched (`isFaceMatch` and `compared`). The browser stores that token in `register-id-activity` and the number it belongs to in `register-id-activity-uin`. A token without the number is dropped and is not sent. A failed check clears both, so My activity is not requested. The header My ID link always opens My ID, which asks for a login first. Log in also returns to My ID. My activity, the verified screen, and the card page show the issued name only when the grant is for the issued number. A report for any other number is not rendered.
 

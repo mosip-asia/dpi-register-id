@@ -144,6 +144,19 @@ def _check(uin: str, probe: list[float], challenge_id: str | None = None) -> obj
     )
 
 
+def _login_check(uin: str, probe: list[float]) -> object:
+    """The same face check through the face login. Only this one opens My activity."""
+    return client.post(
+        "/api/login/face",
+        json={
+            "uin": uin,
+            "attempt": "a" * 32,
+            "probeDescriptor": probe,
+            "liveness": _liveness(_challenge("check")),
+        },
+    )
+
+
 # Challenge and client liveness
 
 
@@ -441,7 +454,7 @@ def test_grouped_registration_number_matches_the_stored_record(idrepo):
     base = _descriptor(53)
     _seed_gallery(idrepo, plain, [base])
 
-    body = _check("8123-456-790", _noisy(base, 54)).json()
+    body = _login_check("8123-456-790", _noisy(base, 54)).json()
     assert body["isFaceMatch"] is True
     assert body["citizen"] == {"uin": plain}
     assert body["activityToken"]
@@ -467,7 +480,8 @@ def test_authenticate_same_face_matches_on_the_server(idrepo):
     assert body["euclideanDistance"] == round(body["euclideanDistance"], 4)
     assert body["jwtToken"] is None
     assert body["citizen"] == {"uin": uin}
-    assert body["activityToken"]
+    # Prove does not open My activity. Only the face login does.
+    assert not body.get("activityToken")
 
 
 def test_authenticate_different_face_does_not_match(idrepo):

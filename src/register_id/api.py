@@ -14,6 +14,7 @@ That path stores the CBEFF document. The hash-only path does not.
 import ipaddress
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 import math
 import re
 import secrets
@@ -346,6 +347,7 @@ def _audit(
     session_id: str | None = None,
     request: Request | None = None,
     request_id: str | None = None,
+    service: str = "portal",
 ) -> None:
     """Append one user-action row. A second application log line is not written."""
     if request is not None:
@@ -360,7 +362,7 @@ def _audit(
         "result": result,
         "detail": detail,
         "eventId": uuid.uuid4().hex,
-        "service": "portal",
+        "service": service,
         "requestId": request_id or uuid.uuid4().hex,
     }
     if request is not None:
@@ -459,6 +461,12 @@ def _maybe_notify_limit(uin: str, request: Request, session_id: str | None) -> N
     )
 
 
+# Which door a face check came through. ``login`` is the Keycloak face login
+# (My ID and Staff). ``prove`` is the Prove page, a demo of a service checking
+# an ID. My activity shows both; only a login opens My activity.
+_CHECK_SERVICE: ContextVar[str] = ContextVar("register_id_check_service", default="prove")
+
+
 def _record_check(
     *,
     uin: str,
@@ -492,6 +500,7 @@ def _record_check(
         event_name="authenticate",
         session_id=session_id,
         request=request,
+        service=_CHECK_SERVICE.get(),
     )
     if result == "failure" and _spends_try(catalog):
         _maybe_notify_limit(uin, request, session_id)
@@ -546,9 +555,9 @@ def _authenticate_check(check_id: str) -> dict[str, Any] | None:
 
 
 def _with_activity(response: AuthResponse, uin: str, check_id: str) -> AuthResponse:
-    """Record the check. The activity grant is the login for that UIN, so only a face match gets one."""
+    """Record the check. The activity grant opens My activity, so only a face login that matched gets one."""
     response.checkId = check_id
-    if response.isFaceMatch and response.compared:
+    if response.isFaceMatch and response.compared and _CHECK_SERVICE.get() == "login":
         response.activityToken = issue_grant(uin)
     return response
 
@@ -1684,7 +1693,7 @@ def _registration_number(raw: str) -> str:
 def lookup_registration(req: ProveLookup):
     """Whether this registration number is in the registry.
 
-    Called from Which ID is yours? so an unknown number stops before the camera.
+    Called from the Prove page (/prove/id) so an unknown number stops before the camera.
     The response is existence and, when missing, the citizen sentence. It does
     not compare a face and does not record a face check.
     """
@@ -1815,7 +1824,11 @@ def login_face(req: FaceLoginRequest, request: Request):
     does not return one.
     """
     auth_req = AuthRequest.model_validate(req.model_dump(exclude={"attempt"}))
-    result = authenticate_citizen_endpoint(auth_req, request)
+    token = _CHECK_SERVICE.set("login")
+    try:
+        result = authenticate_citizen_endpoint(auth_req, request)
+    finally:
+        _CHECK_SERVICE.reset(token)
     body = result.model_dump()
     body["loginCode"] = _login_code_for(result, req.attempt)
     response = JSONResponse(body)

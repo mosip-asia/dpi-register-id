@@ -1,7 +1,6 @@
-import { Link, Navigate } from "@tanstack/react-router";
-import { activityToken, activityUin } from "../api";
+import { Navigate } from "@tanstack/react-router";
 import { sameRegistration, useFlow } from "../flow";
-import { ClearBrowser, Frame } from "../ui";
+import { ClearBrowser, Frame, proveStepCount } from "../ui";
 
 export function Verified() {
   const { fullName, verified, uin, proveUin, enrolled } = useFlow();
@@ -9,20 +8,19 @@ export function Verified() {
   const ownId = enrolled && sameRegistration(proven, uin);
   const given = ownId ? (fullName.trim().split(/\s+/)[0] ?? "") : "";
   const title = given ? `It's you, ${given}` : "It's you";
-  const showActivity = Boolean(activityToken()) && sameRegistration(activityUin(), proven);
 
   if (!verified || !proven) return <Navigate to="/prove/check" />;
 
   return (
     <Frame
-      stepIndex={4}
-      stepCount={4}
+      stepIndex={3}
+      stepCount={proveStepCount}
       kicker="Verified"
       title={title}
       aside={
         <p>
-          The head turn was checked in this browser. This page does not issue a login token. Clear this browser before
-          the next person steps up.
+          A service would get only this answer: the face matches the ID. You are not signed in. Clear this browser
+          before the next person steps up.
         </p>
       }
     >
@@ -30,18 +28,6 @@ export function Verified() {
         <p>The server matched this face to ID {proven}.</p>
       </div>
       <ClearBrowser />
-      <div className="actions">
-        {ownId ? (
-          <Link to="/id" className="secondary">
-            My ID
-          </Link>
-        ) : null}
-        {showActivity ? (
-          <Link to="/id/activity" className="secondary">
-            My activity
-          </Link>
-        ) : null}
-      </div>
     </Frame>
   );
 }

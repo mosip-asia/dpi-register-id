@@ -422,6 +422,11 @@ textarea[aria-invalid="true"] {
   color: var(--color-ink-2);
 }
 
+.path-extra {
+  margin: var(--space-md) 0 0;
+  color: var(--color-ink-2);
+}
+
 .panel {
   min-width: 0;
   padding: var(--space-md) var(--space-lg);

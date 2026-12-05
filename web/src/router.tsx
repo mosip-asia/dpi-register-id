@@ -28,7 +28,6 @@ import { MyId } from "./screens/MyId";
 import { Paused } from "./screens/Paused";
 import { Ready } from "./screens/Ready";
 import { Review } from "./screens/Review";
-import { ServiceAsks } from "./screens/ServiceAsks";
 import { Tutorial } from "./screens/Tutorial";
 import { Unmatched } from "./screens/Unmatched";
 import { Verified } from "./screens/Verified";
@@ -119,7 +118,8 @@ const routeTree = rootRoute.addChildren([
   route("/enroll/review", afterScan(Review)),
   route("/enroll/fix/$field", EnrollFix),
   route("/enroll/ready", afterScan(Ready, { allowEnrolled: true })),
-  route("/prove", ServiceAsks),
+  // Old links to /prove go straight to the first step.
+  route("/prove", () => <Navigate to="/prove/id" />),
   route("/prove/id", YourId),
   route("/prove/check", ProveCheck),
   route("/prove/verified", Verified),

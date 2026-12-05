@@ -119,7 +119,7 @@ export function MyId() {
       {view.phase === "in" || view.phase === "no-id" || view.phase === "missing" ? <ClearBrowser /> : null}
       <div className="actions">
         {view.phase === "in" ? (
-          <Link to="/prove" className="primary" onClick={() => setProveUin(view.uin)}>
+          <Link to="/prove/id" className="primary" onClick={() => setProveUin(view.uin)}>
             Use this ID
           </Link>
         ) : null}

@@ -1,14 +1,14 @@
 import { Link } from "@tanstack/react-router";
 import { useFlow } from "../flow";
-import { ClearBrowser, Frame } from "../ui";
+import { ClearBrowser, Frame, proveStepCount } from "../ui";
 
 export function Unmatched() {
   const { lastMessage, attemptsLeft } = useFlow();
 
   return (
     <Frame
-      stepIndex={4}
-      stepCount={4}
+      stepIndex={3}
+      stepCount={proveStepCount}
       kicker="Unmatched"
       title="This face did not match the ID"
       lede="You can try again while attempts remain."

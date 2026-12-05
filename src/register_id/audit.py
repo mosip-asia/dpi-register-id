@@ -192,7 +192,9 @@ def list_events(
 def project_for_citizen(record: Mapping[str, Any]) -> dict[str, Any]:
     """Citizen view of one row: own outcome only, with no network or officer text.
 
-    ``eventId`` and ``checkId`` are included when the row has them. ``device``
+    ``eventId`` and ``checkId`` are included when the row has them. A face
+    check row also has ``via``: ``login`` (My ID or Staff login) or ``prove``
+    (the Prove page), when the row recorded it. ``device``
     is a short browser label from ``browser``, or an empty string when that
     field is absent. The raw user agent, source, IP, actor, detail, and scores
     are left out.
@@ -210,6 +212,9 @@ def project_for_citizen(record: Mapping[str, Any]) -> dict[str, Any]:
     projected["result"] = record.get("result")
     projected["message"] = _citizen_outcome(record, happened)
     projected["device"] = _citizen_device(record)
+    via = _CHECK_VIA.get(str(record.get("service") or "")) if happened == "authenticate" else None
+    if via:
+        projected["via"] = via
     return projected
 
 
@@ -265,6 +270,10 @@ def _citizen_event_name(record: Mapping[str, Any]) -> str:
     if not isinstance(named, str):
         return ""
     return named.strip()
+
+
+# Face check rows: the service field says which door the check came through.
+_CHECK_VIA = {"login": "login", "prove": "prove"}
 
 
 def _citizen_outcome(record: Mapping[str, Any], happened: str) -> str:

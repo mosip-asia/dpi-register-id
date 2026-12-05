@@ -119,6 +119,20 @@ def _authenticate(uin: str, probe: list[float]) -> object:
     )
 
 
+def _login(uin: str, probe: list[float]) -> object:
+    """Face login (My ID). Only a matched login opens My activity."""
+    return client.post(
+        "/api/login/face",
+        headers={"User-Agent": CHROME, "X-Forwarded-For": PROBE_IP},
+        json={
+            "uin": uin,
+            "attempt": "a" * 32,
+            "probeDescriptor": probe,
+            "liveness": _liveness("check"),
+        },
+    )
+
+
 def _activity(token: str) -> dict:
     response = client.get("/api/me/activity", headers=_headers(token))
     assert response.status_code == 200, response.text
@@ -134,7 +148,7 @@ def _assert_no_telemetry(payload: object) -> None:
 def test_citizen_activity_has_message_and_device_without_network(isolated):
     base = _descriptor(21)
     uin = _enroll_descriptor("checked@citizen.asia", [base])
-    matched = _authenticate(uin, _noisy(base, 22))
+    matched = _login(uin, _noisy(base, 22))
     assert matched.status_code == 200, matched.text
     body = matched.json()
     assert body["verified"] is True
@@ -185,7 +199,7 @@ def test_match_failures_ask_was_this_you_only_at_three_tries(isolated):
             fail(uin)
         denied = client.get("/api/me/activity")
         assert denied.status_code == 401
-        matched = _authenticate(uin, _noisy(base, seed + 50))
+        matched = _login(uin, _noisy(base, seed + 50))
         assert matched.status_code == 200, matched.text
         body = matched.json()
         assert body["verified"] is True
@@ -227,7 +241,7 @@ def test_match_failures_ask_was_this_you_only_at_three_tries(isolated):
 def test_not_me_is_visible_to_the_officer_without_an_ip_for_the_citizen(isolated):
     base = _descriptor(41)
     uin = _enroll_descriptor("checked@citizen.asia", [base])
-    matched = _authenticate(uin, _noisy(base, 42))
+    matched = _login(uin, _noisy(base, 42))
     assert matched.status_code == 200, matched.text
     body = matched.json()
     headers = _headers(body["activityToken"])
@@ -311,3 +325,21 @@ def test_audit_uin_query_keeps_one_citizen(isolated):
     assert {row["uin"] for row in rows} == {first}
     assert all(row.get("event") == "enroll" for row in rows)
     _assert_no_telemetry(rows)
+
+
+def test_prove_does_not_open_my_activity_but_shows_in_it(isolated):
+    """Prove is a service checking an ID. It is logged, and only a login opens My activity."""
+    base = _descriptor(51)
+    uin = _enroll_descriptor("prove@citizen.asia", [base])
+    proved = _authenticate(uin, _noisy(base, 52))
+    assert proved.status_code == 200, proved.text
+    assert proved.json()["verified"] is True
+    assert not proved.json().get("activityToken")
+    failed = _authenticate(uin, _descriptor(99))
+    assert failed.json()["verified"] is False
+
+    logged_in = _login(uin, _noisy(base, 53))
+    assert logged_in.status_code == 200, logged_in.text
+    checks = _activity(logged_in.json()["activityToken"])["checks"]
+    shown = [(row.get("via"), row["result"]) for row in checks if row.get("event") == "authenticate"]
+    assert sorted(shown) == [("login", "success"), ("prove", "failure"), ("prove", "success")]

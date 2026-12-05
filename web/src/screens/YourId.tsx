@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { ApiError, lookupRegistration } from "../api";
 import { useFlow } from "../flow";
 import { uinFromQrFile } from "../qr";
-import { Frame } from "../ui";
+import { Frame, proveStepCount } from "../ui";
 
 export function YourId() {
   const navigate = useNavigate();
@@ -64,7 +64,13 @@ export function YourId() {
   }
 
   return (
-    <Frame stepIndex={2} stepCount={4} kicker="Your ID" title="Which ID is yours?">
+    <Frame
+      stepIndex={1}
+      stepCount={proveStepCount}
+      kicker="Your ID"
+      title="Check your face matches your ID"
+      lede="Enter your ID number, then look at the camera. We check your face against the face saved for that ID. This is how a service would confirm it is you. It does not sign you in."
+    >
       <div className="stack">
         <label>
           ID number
@@ -112,7 +118,7 @@ export function YourId() {
         >
           {checking ? "Checking the ID…" : "Continue"}
         </button>
-        <Link to="/prove" className="quiet">
+        <Link to="/" className="quiet">
           Back
         </Link>
       </div>

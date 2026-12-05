@@ -409,6 +409,8 @@ export type IdentityCheck = {
   reasonCode?: string | null;
   officerText?: string;
   source?: string;
+  /** Face checks: "login" (My ID or Staff login) or "prove" (a service check). */
+  via?: string;
 };
 
 export type AuditQuery = {
@@ -545,6 +547,8 @@ function readCheck(value: unknown): IdentityCheck | null {
   const officerText = readText(row.officerText);
   const source = readText(row.source) ?? readText(row.ip);
   const when = readWhen(row.time ?? row.timestamp ?? row.when);
+  const via = readText(row.via);
+  if (via) check.via = via;
   if (checkId) check.checkId = checkId;
   if (eventId) check.eventId = eventId;
   if (uin) check.uin = uin;

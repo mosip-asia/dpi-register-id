@@ -244,7 +244,7 @@ class FaceLoginRequest(AuthRequest):
 
 
 class ProveLookup(BaseModel):
-    """Registration number typed on Which ID is yours?"""
+    """Registration number typed on the Prove page (/prove/id)."""
 
     model_config = ConfigDict(extra="forbid")
 

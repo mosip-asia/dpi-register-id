@@ -135,15 +135,15 @@ def _enroll_descriptor(email: str, descriptors: list[list[float]]) -> dict:
     return body
 
 
-def _authenticate(uin: str, probe: list[float]) -> dict:
+def _authenticate(uin: str, probe: list[float], *, login: bool = False) -> dict:
+    """Prove by default. ``login=True`` is the face login, the only check that opens My activity."""
+    body: dict = {"uin": uin, "probeDescriptor": probe, "liveness": _liveness("check")}
+    if login:
+        body["attempt"] = "a" * 32
     response = client.post(
-        "/api/authenticate",
+        "/api/login/face" if login else "/api/authenticate",
         headers={"User-Agent": "DeskCheck/1.0", "X-Forwarded-For": "198.51.100.10"},
-        json={
-            "uin": uin,
-            "probeDescriptor": probe,
-            "liveness": _liveness("check"),
-        },
+        json=body,
     )
     assert response.status_code == 200, response.text
     return response.json()
@@ -372,13 +372,12 @@ def test_authenticate_writes_a_permanent_check_without_the_descriptor(isolated):
     body = _authenticate(uin, probe)
     assert body["verified"] is True
     assert body["checkId"].startswith("chk_")
-    assert body["activityToken"]
+    assert not body.get("activityToken")
     assert body["jwtToken"] is None
 
     text = json.dumps(list_events())
     assert json.dumps(probe) not in text
     assert _image(uin) not in text
-    assert body["activityToken"] not in text
     checks = [event for event in list_events() if event.get("kind") == "authenticate" and event.get("uin") == uin]
     assert checks
     event = checks[-1]
@@ -391,6 +390,12 @@ def test_authenticate_writes_a_permanent_check_without_the_descriptor(isolated):
     assert "reasonCode" not in event
     assert event["network"] == "198.51.100.10"
     assert event["browser"] == "DeskCheck/1.0"
+    assert event["service"] == "prove"
+
+    login = _authenticate(uin, _noisy(base, 9), login=True)
+    assert login["activityToken"]
+    assert login["activityToken"] not in json.dumps(list_events())
+    assert list_events()[-1]["service"] == "login"
 
 
 def test_camera_attempt_with_an_empty_uin_is_stored(isolated):
@@ -432,9 +437,9 @@ def test_citizen_activity_token_can_dispute_only_their_check(isolated):
     own_uin = _enroll_descriptor("own@citizen.asia", [first])["uin"]
     other_uin = _enroll_descriptor("other@citizen.asia", [second])["uin"]
 
-    matched = _authenticate(own_uin, _noisy(first, 13))
-    missed = _authenticate(own_uin, second)
-    other = _authenticate(other_uin, _noisy(second, 14))
+    matched = _authenticate(own_uin, _noisy(first, 13), login=True)
+    missed = _authenticate(own_uin, second, login=True)
+    other = _authenticate(other_uin, _noisy(second, 14), login=True)
     assert matched["verified"] is True
     assert missed["verified"] is False
     assert matched["activityToken"]

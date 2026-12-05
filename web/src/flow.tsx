@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { ACTIVITY_TOKEN_KEY, ACTIVITY_UIN_KEY, activityUin, clearActivityToken, SESSION_CLEARED_EVENT } from "./api";
+import { ACTIVITY_TOKEN_KEY, ACTIVITY_UIN_KEY, clearActivityToken, SESSION_CLEARED_EVENT } from "./api";
 import { citizenFields } from "./identityFields";
 
 export type FaceScan = {
@@ -36,7 +36,6 @@ export type FlowState = {
   /** Stays on after an ID is issued. Clearing the prove UIN does not turn it off. */
   detailsLocked: boolean;
   recordStatus: string | null;
-  serviceName: string;
   attemptsLeft: number;
   lastMessage: string | null;
   lastDistance: number | null;
@@ -71,7 +70,6 @@ const empty: FlowState = {
   enrolled: false,
   detailsLocked: false,
   recordStatus: null,
-  serviceName: "Sandbox service",
   attemptsLeft: 3,
   lastMessage: null,
   lastDistance: null,
@@ -228,7 +226,6 @@ export function FlowProvider({ children }: { children: React.ReactNode }) {
         if ("proveUin" in patch) {
           const incoming = typeof patch.proveUin === "string" ? patch.proveUin : "";
           if (registrationDigits(incoming) !== registrationDigits(current.proveUin)) {
-            if (!sameRegistration(incoming, activityUin())) clearActivityToken();
             nextPatch = {
               ...nextPatch,
               proveUin: incoming,
