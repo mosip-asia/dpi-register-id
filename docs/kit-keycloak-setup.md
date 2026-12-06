@@ -17,11 +17,7 @@ You need:
 
 ## 1. Deploy register-id
 
-Follow [Update register-id without redeploying MOSIP](https://github.com/mosip-asia/sandbox-kit/wiki/Update-register%E2%80%90id-without-redeploying-MOSIP) (`check`, then `deploy`) with this image digest:
-
-```
-sha256:6ee64a3809c7a8ee60a9b31f1a8110666806db35f0a3b581ab11c38872cb6d3a
-```
+Follow [Update register-id without redeploying MOSIP](https://github.com/mosip-asia/sandbox-kit/wiki/Update-register%E2%80%90id-without-redeploying-MOSIP) (`check`, then `deploy`). In `image_digest`, put the digest (`sha256:...`) that the register-id team sends you. It changes with each register-id release, so this page does not list it.
 
 The deploy creates `FACE_LOGIN_REDEEM_SECRET` and adds the staff redirect URI.
 
@@ -156,10 +152,3 @@ The first admin is Khin. When steps 1 to 6 are done, tell Khin. Khin enrols with
 ![admin assigned](images/kit-keycloak/7-03-admin-assigned.png)
 
 After this, Khin logs in on register-id's **Staff** page with her UIN and face, and gives `officer` and `admin` to others on register-id's Admin page. Nobody needs the Keycloak console for roles again.
-
-## When to do this again
-
-- **New sandbox:** all steps; it has a new Keycloak.
-- **Keycloak restart:** step 2 only.
-- **register-id `remove`, then deploy:** steps 4 and 5; `remove` deletes the `register-id` client.
-- **Normal register-id update** (new digest only): nothing.
