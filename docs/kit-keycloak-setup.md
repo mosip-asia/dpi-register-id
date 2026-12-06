@@ -1,12 +1,10 @@
 # Set up register-id face login on the Sandbox Kit
 
-register-id no longer uses passwords. Everyone logs in with their ID number (UIN) and face: citizens on **My ID**, officers and admins on **Staff**. Keycloak cannot check a face by itself, so it needs a plug-in and a few settings. This page lists them.
+After this setup, everyone logs in to register-id with their ID number (UIN) and face. Keycloak cannot check a face by itself, so it needs a plug-in (step 2) and a few settings (steps 3 to 7).
 
-Do this **once per sandbox**, after the register-id image with face login is deployed. Until it is done, nobody can log in to register-id. Enrolment still works.
+Do this **one time** on each sandbox, right after step 1. Register-id updates later do not need it again. Until it is done, nobody can log in to register-id.
 
-How login works: register-id sends the user to Keycloak. Keycloak (through the plug-in) sends them to register-id's face page. After the face check, register-id gives a one-time code that lasts 60 seconds. Keycloak checks the code with register-id, server to server, using a shared secret, and logs the user in by UIN.
-
-In the examples, the domain is `sandboxkit.sandbox-a.dpi.ait.ac.th`. Replace it with your sandbox's domain.
+The examples use the domain `sandboxkit.sandbox-a.dpi.ait.ac.th`. If your sandbox has another domain, use yours.
 
 ## Before you begin
 
@@ -55,80 +53,109 @@ The deploy creates `FACE_LOGIN_REDEEM_SECRET` and adds the staff redirect URI.
 
 ## 3. Login flow
 
-Sign in to the Keycloak admin console and select realm **mosip**.
+A new Keycloak has no face login flow. You make one by copying the standard **Browser** flow and adding the plug-in to the copy. The red numbers in each picture match the numbers in the text. The pictures are from an empty Keycloak 16.1.1 with only the plug-in installed, the same starting point as the Kit.
 
-1. **Authentication → Flows**: select **Browser**, then **Copy**. Name it `register id browser`.
-2. In `register id browser`, select **Add flow**. Name it `register-id credentials`. Set it to **REQUIRED** and move it to the top with the up arrow.
-3. On `register-id credentials`, select **Actions → Add execution** twice:
-   - **Register ID face login**, set to ALTERNATIVE
-   - **Username Password Form**, set to ALTERNATIVE
-4. In `register id browser forms`, set **Username Password Form** to **DISABLED**.
+Sign in to the Keycloak admin console. At the top left, make sure the realm is **Mosip**.
 
-The flow must look exactly like this (level 1 is inside the row above it):
+**3.1** In the left menu, select **Authentication** (1). In the drop-down (2), leave **Browser**. Select **Copy** (3).
 
-| Level | Execution | Requirement |
+![Authentication, Browser, Copy](images/kit-keycloak/3-01-flows.png)
+
+**3.2** Type the name `register id face` (1). Select **Ok** (2).
+
+![Name the copy](images/kit-keycloak/3-02-copy-name.png)
+
+**3.3** Keycloak opens the copy. The drop-down now shows **Register Id Face** (1). It has the same rows as Browser; that is expected. Select **Add execution** (2).
+
+![The new flow](images/kit-keycloak/3-03-new-flow.png)
+
+**3.4** In **Provider** (1), pick **Register ID Face Login**. Select **Save** (2). If it is not in the list, the plug-in is not loaded: go back to step 2.
+
+![Pick Register ID Face Login](images/kit-keycloak/3-04-add-execution.png)
+
+**3.5** A new row **Register ID Face Login** appears at the bottom, set to DISABLED. Select its **REQUIRED** (1). Then select its up arrow (2) again and again until the row is at the top.
+
+![New row: REQUIRED and up arrow](images/kit-keycloak/3-05-face-added.png)
+
+**3.6** It must look like this: **Register ID Face Login** first, **REQUIRED** (1). Leave all other rows as they are. Because face login is REQUIRED, Keycloak skips the other rows in this flow, so register-id users never see a password form.
+
+![Face login first and REQUIRED](images/kit-keycloak/3-06-face-first.png)
+
+**3.7** On that row, select **Actions** (1), then **Config** (2).
+
+![Actions, Config](images/kit-keycloak/3-07-actions-config.png)
+
+**3.8** Fill in the four fields, then **Save** (5):
+
+| # | Field | Value |
 |---|---|---|
-| 0 | register-id credentials | REQUIRED |
-| 1 | Register ID face login | ALTERNATIVE |
-| 1 | Username Password Form | ALTERNATIVE |
-| 0 | Cookie | ALTERNATIVE |
-| 0 | Kerberos | DISABLED |
-| 0 | Identity Provider Redirector | ALTERNATIVE |
-| 0 | register id browser forms | ALTERNATIVE |
-| 1 | Username Password Form | DISABLED |
-| 1 | register id browser Browser - Conditional OTP | CONDITIONAL |
+| 1 | Alias | `register-id face login` |
+| 2 | App base URL | `https://register.sandboxkit.sandbox-a.dpi.ait.ac.th` |
+| 3 | App internal URL | `http://register-id.register-id` |
+| 4 | Redeem secret | the value printed by the command below |
 
-5. On **Register ID face login**, select **Actions → Config**. Set the alias to `register-id face login` and:
+![Face login settings](images/kit-keycloak/3-08-config.png)
 
-   | Key | Value |
-   |---|---|
-   | `appBase` | `https://register.sandboxkit.sandbox-a.dpi.ait.ac.th` |
-   | `appInternalBase` | `http://register-id.register-id` |
-   | `redeemSecret` | the value printed by the command below |
+```bash
+kubectl -n register-id get secret register-id -o jsonpath='{.data.FACE_LOGIN_REDEEM_SECRET}' | base64 -d
+```
 
-   ```bash
-   kubectl -n register-id get secret register-id -o jsonpath='{.data.FACE_LOGIN_REDEEM_SECRET}' | base64 -d
-   ```
-
-   Paste it only into this field. Do not post it anywhere.
+Paste the secret only into this field. Do not post it anywhere.
 
 ## 4. Use the flow for register-id only
 
-**Clients → register-id → Settings**. At the bottom, under **Authentication Flow Overrides**, set **Browser Flow** to `register id browser`. Select **Save**.
+**4.1** In the left menu, select **Clients** (1), then **register-id** (2).
 
-Do **not** change the realm's browser flow. Other MOSIP logins keep their own.
+![Clients, register-id](images/kit-keycloak/4-01-clients.png)
+
+**4.2** On the **Settings** tab, scroll to the bottom. Open **Authentication Flow Overrides** (1). Set **Browser Flow** to `register id face` (2). Select **Save** (3).
+
+![Authentication Flow Overrides](images/kit-keycloak/4-02-override.png)
+
+Do **not** change **Authentication → Bindings**. That would change the login of every MOSIP app in the realm.
 
 ## 5. Add the `uin` mapper
 
-**Clients → register-id → Mappers → Create**:
+**5.1** Still in **Clients → register-id**, open the **Mappers** tab (1). Select **Create** (2).
 
-| Field | Value |
-|---|---|
-| Name | `uin` |
-| Mapper Type | User Attribute |
-| User Attribute | `uin` |
-| Token Claim Name | `uin` |
-| Claim JSON Type | String |
-| Add to ID token, access token, userinfo | ON |
+![Mappers tab, Create](images/kit-keycloak/5-01-mappers.png)
+
+**5.2** Fill in the form, then **Save** (7). Pick **Mapper Type** first: the other fields appear after it.
+
+| # | Field | Value |
+|---|---|---|
+| 1 | Name | `uin` |
+| 2 | Mapper Type | User Attribute |
+| 3 | User Attribute | `uin` |
+| 4 | Token Claim Name | `uin` |
+| 5 | Claim JSON Type | String |
+| 6 | Add to ID token, Add to access token, Add to userinfo | ON |
+
+![The uin mapper](images/kit-keycloak/5-02-mapper.png)
 
 Without it, My ID cannot find the person's UIN.
 
 ## 6. Realm roles
 
-**Roles**: make sure the realm roles `officer` and `admin` exist. Add any that are missing.
+**Roles** (left menu), tab **Realm Roles**: make sure the realm roles `officer` and `admin` exist. Add any that are missing.
 
 ## 7. First admin
 
-1. The first admin enrols at `https://register.sandboxkit.sandbox-a.dpi.ait.ac.th`. This creates their Keycloak user (username = UIN, no password).
-2. **Users** → search the UIN → **Role Mappings** → assign realm role `admin`.
+The first admin is Khin. When steps 1 to 6 are done, tell Khin. Khin enrols with her face and name at `https://register.sandboxkit.sandbox-a.dpi.ait.ac.th` and sends you her ID number (UIN). Enrolment creates her Keycloak user: the username is the UIN, with no password. Then give that user the `admin` role. The pictures use the example UIN `1234567890`.
 
-After that, the admin gives `officer` and `admin` to others on register-id's Admin page.
+**7.1** In the left menu, select **Users** (1). Type Khin's UIN in the search box (2) and press Enter. Select the user (3), using the ID link at the left of the row.
 
-## 8. Test
+![Users, search the UIN](images/kit-keycloak/7-01-users.png)
 
-1. **My ID**: Keycloak opens the face page. After the face check you are back on My ID.
-2. **Staff**, with the admin's UIN: the Admin page opens.
-3. If the face check passes but login fails, Keycloak could not reach `http://register-id.register-id`, or `redeemSecret` does not match. Follow [Find Register ID Error Logs](https://github.com/mosip-asia/sandbox-kit/wiki/Find-Register-ID-Error-Logs) and look for `/api/login/code/redeem`.
+**7.2** Open the **Role Mappings** tab (1). Under **Available Roles** (2), select `admin`. Select **Add selected** (3).
+
+![Role Mappings: add admin](images/kit-keycloak/7-02-role-mappings.png)
+
+**7.3** `admin` is now under **Assigned Roles** (1). Keycloak saves it right away.
+
+![admin assigned](images/kit-keycloak/7-03-admin-assigned.png)
+
+After this, Khin logs in on register-id's **Staff** page with her UIN and face, and gives `officer` and `admin` to others on register-id's Admin page. Nobody needs the Keycloak console for roles again.
 
 ## When to do this again
 
