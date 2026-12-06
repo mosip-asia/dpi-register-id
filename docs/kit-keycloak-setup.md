@@ -11,7 +11,7 @@ The examples use the domain `sandboxkit.sandbox-a.dpi.ait.ac.th`. If your sandbo
 You need:
 - The sandbox-kit change for face login merged into `main` (new secret `FACE_LOGIN_REDEEM_SECRET`, staff redirect URI, updated chart).
 - The WireGuard VPN ([guide](https://github.com/mosip-asia/sandbox-kit/wiki/Connect-to-Sandbox-Kit-with-WireGuard-VPN)).
-- `kubectl` access to the sandbox's Main cluster, namespaces `keycloak` and `register-id` (steps 2 and 4).
+- `kubectl` access to the sandbox's Main cluster, namespaces `keycloak` and `register-id` (steps 2 and 3.8).
 - The Keycloak admin (root) sign-in for `https://iam.sandboxkit.sandbox-a.dpi.ait.ac.th/auth/admin/` (steps 3 to 7). It is stored in AWS.
 - `register-id-face-login.jar` from the register-id team. Check it: `sha256sum register-id-face-login.jar` must print `964932aa5da3ad3672dd838ab7dd163b6b0f2d6fc0dcec763e7501af8f6ce1db`. It is built for Keycloak 16.1.1 on Java 11 and contains no secrets.
 
