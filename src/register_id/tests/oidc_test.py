@@ -764,3 +764,67 @@ def test_my_details_for_an_account_with_no_uin():
     response = client.get("/api/me")
     assert response.status_code == 200
     assert response.json() == {"uin": None, "details": None}
+
+
+REFRESH_TOKEN = "keycloak-refresh-token-do-not-leak"
+
+
+def _login_with_logout(path: str, start: str, payload: dict, logout_status: int | Exception):
+    started = client.get(start, follow_redirects=False)
+    state = parse_qs(urlparse(started.headers["location"]).query)["state"][0]
+    calls: list[tuple[str, dict]] = []
+
+    def fake_post(url, data=None, timeout=None, allow_redirects=None):
+        calls.append((url, dict(data or {})))
+        if url.endswith("/logout"):
+            if isinstance(logout_status, Exception):
+                raise logout_status
+            return _TokenResponse(logout_status, {})
+        return _TokenResponse(200, payload)
+
+    with patch("register_id.oidc.requests.post", side_effect=fake_post):
+        response = client.get(path, params={"code": AUTH_CODE, "state": state}, follow_redirects=False)
+    return response, calls
+
+
+def test_citizen_login_ends_the_keycloak_session_so_the_next_person_can_log_in():
+    payload = {
+        "access_token": _jwt({"sub": "citizen-sub", "uin": "8403510612"}),
+        "refresh_token": REFRESH_TOKEN,
+        "expires_in": 300,
+    }
+    response, calls = _login_with_logout("/api/login/callback", "/api/login/start", payload, 204)
+    assert SESSION_COOKIE_NAME in response.headers.get("set-cookie", "")
+    assert [url for url, _ in calls] == [
+        "http://keycloak.test/auth/realms/mosip/protocol/openid-connect/token",
+        "http://keycloak.test/auth/realms/mosip/protocol/openid-connect/logout",
+    ]
+    assert calls[1][1] == {"client_id": "register-id-public", "refresh_token": REFRESH_TOKEN}
+    _assert_no_secrets(response, REFRESH_TOKEN, ACCESS_TOKEN)
+
+
+def test_desk_login_ends_the_keycloak_session_too():
+    payload = {
+        "access_token": _jwt({"sub": "staff-sub", "uin": "4691579856", "realm_access": {"roles": ["admin"]}}),
+        "refresh_token": REFRESH_TOKEN,
+        "expires_in": 300,
+    }
+    response, calls = _login_with_logout("/api/desk/login/callback", "/api/desk/login/start?return_to=/admin", payload, 204)
+    assert DESK_SESSION_COOKIE_NAME in response.headers.get("set-cookie", "")
+    assert calls[-1][0].endswith("/protocol/openid-connect/logout")
+    assert calls[-1][1]["refresh_token"] == REFRESH_TOKEN
+
+
+@pytest.mark.parametrize("failure", [500, oidc.requests.ConnectionError("down")])
+def test_a_failed_keycloak_logout_does_not_block_the_login(failure, caplog):
+    payload = {
+        "access_token": _jwt({"sub": "citizen-sub", "uin": "8403510612"}),
+        "refresh_token": REFRESH_TOKEN,
+        "expires_in": 300,
+    }
+    with caplog.at_level(logging.WARNING, logger="register_id.oidc"):
+        response, calls = _login_with_logout("/api/login/callback", "/api/login/start", payload, failure)
+    assert SESSION_COOKIE_NAME in response.headers.get("set-cookie", "")
+    assert len(calls) == 2
+    assert "session stays open" in caplog.text
+    assert REFRESH_TOKEN not in caplog.text

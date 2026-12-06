@@ -315,6 +315,7 @@ def establish_session(code: str, state: str) -> SessionResult:
     session_id = secrets.token_urlsafe(32)
     max_age = _session_ttl(payload)
     _STORE.set(f"session:{session_id}", json.dumps(record, separators=(",", ":")), max_age)
+    _end_keycloak_session(payload)
     logger.info("OIDC session established")
     return SessionResult(session_id=session_id, subject=subject, uin=uin, max_age=max_age, return_to=return_to)
 
@@ -420,6 +421,7 @@ def establish_desk_session(code: str, state: str) -> DeskSessionResult:
     session_id = secrets.token_urlsafe(32)
     max_age = _session_ttl(payload)
     _STORE.set(f"desk-session:{session_id}", json.dumps(record, separators=(",", ":")), max_age)
+    _end_keycloak_session(payload)
     logger.info("OIDC desk session established")
     return DeskSessionResult(
         session_id=session_id,
@@ -530,6 +532,39 @@ def _exchange_code(code: str, verifier: str, *, redirect_uri: str | None = None)
     if not isinstance(payload, dict):
         raise OidcExchangeError("Sign-in could not be completed")
     return payload
+
+
+def _end_keycloak_session(payload: dict[str, Any]) -> None:
+    """
+    End Keycloak's own session as soon as the app has its session.
+
+    The app keeps its own session and asks for the face on every login
+    (prompt=login), so it never needs Keycloak's. A Keycloak session left in
+    the browser makes the next person on a shared machine fail with "already
+    authenticated as different user". Best effort: a failure is logged and the
+    login still succeeds.
+    """
+    refresh_token = payload.get("refresh_token")
+    if not isinstance(refresh_token, str) or not refresh_token:
+        return
+    try:
+        client_id = _required("KEYCLOAK_OIDC_CLIENT_ID")
+        logout_url = (
+            f"{_keycloak_internal_base()}/realms/{quote(_realm(), safe='')}/protocol/openid-connect/logout"
+        )
+    except OidcConfigError:
+        return
+    form = {"client_id": client_id, "refresh_token": refresh_token}
+    secret = os.getenv("KEYCLOAK_OIDC_CLIENT_SECRET", "").strip()
+    if secret:
+        form["client_secret"] = secret
+    try:
+        response = requests.post(logout_url, data=form, timeout=_http_timeout(), allow_redirects=False)
+    except requests.RequestException:
+        logger.warning("Keycloak logout endpoint unreachable; its session stays open")
+        return
+    if response.status_code not in (200, 204):
+        logger.warning("Keycloak logout endpoint returned status %s; its session stays open", response.status_code)
 
 
 def _identity_claims(payload: dict[str, Any]) -> tuple[str, str | None]:
