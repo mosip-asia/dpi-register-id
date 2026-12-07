@@ -143,9 +143,9 @@ Without it, My ID cannot find the person's UIN.
 
 ## 7. First admin
 
-The first admin is Khin. When steps 1 to 6 are done, tell Khin. Khin enrols with her face and name at `https://register.sandboxkit.sandbox-a.dpi.ait.ac.th` and sends you her ID number (UIN). Enrolment creates her Keycloak user: the username is the UIN, with no password. Then give that user the `admin` role. The pictures use the example UIN `1234567890`.
+The first admin is the Infra Admin of register-id. When steps 1 to 6 are done, tell the Infra Admin. The Infra Admin enrols with their face and name at `https://register.sandboxkit.sandbox-a.dpi.ait.ac.th` and sends you their ID number (UIN). Enrolment creates their Keycloak user: the username is the UIN, with no password. Then give that user the `admin` role. The pictures use the example UIN `1234567890`.
 
-**7.1** In the left menu, select **Users** (1). Type Khin's UIN in the search box (2) and press Enter. Select the user (3), using the ID link at the left of the row.
+**7.1** In the left menu, select **Users** (1). Type the Infra Admin's UIN in the search box (2) and press Enter. Select the user (3), using the ID link at the left of the row.
 
 ![Users, search the UIN](images/kit-keycloak/7-01-users.png)
 
@@ -157,4 +157,4 @@ The first admin is Khin. When steps 1 to 6 are done, tell Khin. Khin enrols with
 
 ![admin assigned](images/kit-keycloak/7-03-admin-assigned.png)
 
-After this, Khin logs in on register-id's **Staff** page with her UIN and face, and gives `officer` and `admin` to others on register-id's Admin page. Nobody needs the Keycloak console for roles again.
+After this, the Infra Admin logs in on register-id's **Staff** page with their UIN and face, and gives `officer` and `admin` to others on register-id's Admin page. Nobody needs the Keycloak console for roles again.
