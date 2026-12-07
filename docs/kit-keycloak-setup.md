@@ -13,7 +13,7 @@ You need:
 - The WireGuard VPN ([guide](https://github.com/mosip-asia/sandbox-kit/wiki/Connect-to-Sandbox-Kit-with-WireGuard-VPN)).
 - `kubectl` access to the sandbox's Main cluster, namespaces `keycloak` and `register-id` (steps 2 and 3.8).
 - The Keycloak admin (root) sign-in for `https://iam.sandboxkit.sandbox-a.dpi.ait.ac.th/auth/admin/` (steps 3 to 7). It is stored in AWS.
-- `register-id-face-login.jar` from the register-id team. Check it: `sha256sum register-id-face-login.jar` must print `964932aa5da3ad3672dd838ab7dd163b6b0f2d6fc0dcec763e7501af8f6ce1db`. It is built for Keycloak 16.1.1 on Java 11 and contains no secrets.
+- `register-id-face-login.jar`. The register-id team sends it to you as a file (it is not in Git). Check it: `sha256sum register-id-face-login.jar` must print `964932aa5da3ad3672dd838ab7dd163b6b0f2d6fc0dcec763e7501af8f6ce1db`. It is built for Keycloak 16.1.1 on Java 11 and contains no secrets.
 
 ## 1. Deploy register-id
 
@@ -29,21 +29,27 @@ The deploy creates `FACE_LOGIN_REDEEM_SECRET` and adds the staff redirect URI.
    kubectl -n keycloak get pods
    ```
 
-2. Find Keycloak's `standalone/deployments` folder. Keycloak 16 loads a jar dropped there while it runs, with no restart. The path depends on the image (`mosipid/mosip-artemis-keycloak`); this prints the one that exists:
+2. Copy the jar into Keycloak's plug-in folder. Keycloak loads it while it runs: no restart.
 
    ```bash
-   kubectl -n keycloak exec <keycloak-pod> -- ls -d /opt/bitnami/keycloak/standalone/deployments /opt/jboss/keycloak/standalone/deployments
+   kubectl -n keycloak cp register-id-face-login.jar <keycloak-pod>:/opt/bitnami/keycloak/standalone/deployments/register-id-face-login.jar
    ```
 
-   Do not use a `providers` folder for a manual copy: Keycloak reads it only at start, and a restart removes the copied file.
+   The Kit's Keycloak image is `mosipid/mosip-artemis-keycloak:1.3.0` (Keycloak 16.1.1, Java 11). MOSIP's own plug-ins (`recaptcha-login.jar`, `spi-keycloak.jar`) are in the same folder.
 
-3. Copy the jar into that folder:
+3. Check the pod log. Within a minute it must show:
 
    ```bash
-   kubectl -n keycloak cp register-id-face-login.jar <keycloak-pod>:<folder>/register-id-face-login.jar
+   kubectl -n keycloak logs <keycloak-pod> --since=5m | grep register-id-face-login
    ```
 
-4. Check it loaded: in the admin console, open **Admin (top right) → Server Info → Providers**. Search the page for `register-id-face-login`. It must be listed under **authenticator**. If it is not there after a minute, check the Keycloak pod log for `register-id-face-login.jar`.
+   ```text
+   Deployed "register-id-face-login.jar"
+   ```
+
+   A few `WARN` lines about a "private module" or an "internal SPI" are normal.
+
+4. Check it in the console: in the admin console, open **Admin (top right) → Server Info → Providers**. Search the page for `register-id-face-login`. It must be listed under **authenticator**. If it is not there after a minute, check the Keycloak pod log for `register-id-face-login.jar`.
 
 **Important.** A file copied into a running pod is lost when the pod restarts. After any Keycloak restart, copy the jar again. A permanent install (for example a Keycloak image with the jar inside) is a Sandbox Kit decision.
 
