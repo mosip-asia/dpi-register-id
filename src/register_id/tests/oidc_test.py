@@ -815,6 +815,20 @@ def test_desk_login_ends_the_keycloak_session_too():
     assert calls[-1][1]["refresh_token"] == REFRESH_TOKEN
 
 
+def test_a_refused_staff_login_still_ends_the_keycloak_session():
+    # A citizen with no staff role on the Staff page is refused, but Keycloak must
+    # not keep them signed in, or the next person on this browser cannot log in.
+    payload = {
+        "access_token": _jwt({"sub": "citizen-sub", "uin": "3612796083", "realm_access": {"roles": []}}),
+        "refresh_token": REFRESH_TOKEN,
+        "expires_in": 300,
+    }
+    response, calls = _login_with_logout("/api/desk/login/callback", "/api/desk/login/start?return_to=/admin", payload, 204)
+    assert DESK_SESSION_COOKIE_NAME not in response.headers.get("set-cookie", "")
+    assert calls[-1][0].endswith("/protocol/openid-connect/logout")
+    assert calls[-1][1]["refresh_token"] == REFRESH_TOKEN
+
+
 @pytest.mark.parametrize("failure", [500, oidc.requests.ConnectionError("down")])
 def test_a_failed_keycloak_logout_does_not_block_the_login(failure, caplog):
     payload = {

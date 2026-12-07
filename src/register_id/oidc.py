@@ -304,6 +304,8 @@ def establish_session(code: str, state: str) -> SessionResult:
         raise OidcRequestError("Unknown or expired login state")
 
     payload = _exchange_code(code, verifier)
+    # End Keycloak's own session first, so a refused login does not leave it open.
+    _end_keycloak_session(payload)
     subject, uin = _identity_claims(payload)
     access_token = payload.get("access_token")
     if not isinstance(access_token, str) or not access_token:
@@ -315,7 +317,6 @@ def establish_session(code: str, state: str) -> SessionResult:
     session_id = secrets.token_urlsafe(32)
     max_age = _session_ttl(payload)
     _STORE.set(f"session:{session_id}", json.dumps(record, separators=(",", ":")), max_age)
-    _end_keycloak_session(payload)
     logger.info("OIDC session established")
     return SessionResult(session_id=session_id, subject=subject, uin=uin, max_age=max_age, return_to=return_to)
 
@@ -407,6 +408,9 @@ def establish_desk_session(code: str, state: str) -> DeskSessionResult:
         payload = _exchange_code(code, verifier, redirect_uri=_desk_redirect_uri())
     except OidcError as exc:
         raise DeskCallbackError(str(exc), return_to=return_to, notice="failed") from exc
+    # End Keycloak's own session first: a person without a staff role is refused below,
+    # and an open session would stop the next person on this browser from logging in.
+    _end_keycloak_session(payload)
     access_token = payload.get("access_token")
     if not isinstance(access_token, str) or not access_token:
         raise DeskCallbackError("Sign-in could not be completed", return_to=return_to, notice="failed")
@@ -421,7 +425,6 @@ def establish_desk_session(code: str, state: str) -> DeskSessionResult:
     session_id = secrets.token_urlsafe(32)
     max_age = _session_ttl(payload)
     _STORE.set(f"desk-session:{session_id}", json.dumps(record, separators=(",", ":")), max_age)
-    _end_keycloak_session(payload)
     logger.info("OIDC desk session established")
     return DeskSessionResult(
         session_id=session_id,
