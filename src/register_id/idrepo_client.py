@@ -257,7 +257,11 @@ class IDRepoClient:
         if self._token and now < self._token_until:
             return self._token
 
-        realm = os.getenv("KEYCLOAK_REALM", "").strip() or "mosip"
+        realm = (
+            os.getenv("IDREPO_KEYCLOAK_REALM", "").strip()
+            or os.getenv("KEYCLOAK_REALM", "").strip()
+            or "mosip"
+        )
         url = f"{internal.rstrip('/')}/realms/{realm}/protocol/openid-connect/token"
         form = {
             "grant_type": "client_credentials",

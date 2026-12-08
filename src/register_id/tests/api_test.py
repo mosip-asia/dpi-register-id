@@ -490,6 +490,7 @@ def _enroll_against_keycloak(
 ):
     monkeypatch.setenv("IDREPO_INPROCESS_FALLBACK", "false")
     monkeypatch.setenv("KEYCLOAK_INTERNAL_URL", "http://keycloak.test/auth")
+    monkeypatch.delenv("IDREPO_KEYCLOAK_REALM", raising=False)
     monkeypatch.setenv("KEYCLOAK_REALM", realm)
     if client_id is None:
         monkeypatch.delenv("IDREPO_CLIENT_ID", raising=False)

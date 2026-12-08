@@ -158,6 +158,7 @@ MOSIP_STACK_URL=http://localhost:8000 uv run pytest tests/mosip_stack_test.py -v
 |---|---|---|
 | **[`check.sh`](scripts/check.sh)** | Pre-push verification (data guard and tests) | `bash scripts/check.sh` |
 | **[`build-keycloak-plugin.sh`](scripts/build-keycloak-plugin.sh)** | Build Keycloak face-login JAR in Docker into `dist/` | `bash scripts/build-keycloak-plugin.sh` |
+| **[`generate-keycloak-realm.py`](scripts/generate-keycloak-realm.py)** | Generate importable Keycloak realm JSONs (with & without face login) | `python3 scripts/generate-keycloak-realm.py` |
 | **[`release.sh`](scripts/release.sh)** | Cut release tag, push to origin, build GHCR image & plugin release assets | `bash scripts/release.sh v0.1.0` |
 | **[`release.sh pr`](scripts/release.sh)** | Open promotion PR to `stg` or `main` | `bash scripts/release.sh pr stg` / `pr main` |
 | **[`deploy.sh`](scripts/deploy.sh)** | Deploy stack (Docker Compose or local `uv`) with smoke tests | `bash scripts/deploy.sh dev` |
@@ -193,7 +194,7 @@ Technical details, architecture specifications, and implementation schedules are
 │   ├── objectives-and-milestones.md # Core specification & 8-week delivery plan
 │   ├── deployment-manual.md     # Kit deploy: MOSIP, Keycloak, Helm values, and checks
 │   └── deployment.md            # Release notes and the legacy SSH/NetBird host deploy
-├── keycloak/                    # Keycloak face-login SPI Java/Maven source (face-login/)
+├── keycloak/                    # Keycloak face-login SPI source (face-login/) & base flow export (realm-base-flows.json)
 ├── scripts/                     # Automation, release, and deployment scripts
 ├── src/
 │   ├── mock/                    # Local mock MOSIP services (used by docker-compose.mock-mosip.yml; stripped from production runner image)

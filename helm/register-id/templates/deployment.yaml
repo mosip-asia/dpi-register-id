@@ -92,6 +92,10 @@ spec:
               value: {{ required "keycloak.adminClientId is required" .Values.keycloak.adminClientId | quote }}
             - name: IDREPO_CLIENT_ID
               value: {{ required "keycloak.idrepoClientId is required" .Values.keycloak.idrepoClientId | quote }}
+            {{- if .Values.keycloak.idrepoRealm }}
+            - name: IDREPO_KEYCLOAK_REALM
+              value: {{ .Values.keycloak.idrepoRealm | quote }}
+            {{- end }}
             - name: KEYCLOAK_OIDC_CLIENT_ID
               value: {{ required "keycloak.oidcClientId is required" .Values.keycloak.oidcClientId | quote }}
             - name: KEYCLOAK_OIDC_REDIRECT_URI
