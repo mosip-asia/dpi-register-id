@@ -1,5 +1,9 @@
-# MOSIP Substrate Services Overlay (IDRepo REST Service + PostgreSQL + Keycloak IAM)
-# Enable by setting in your .env file:
+# Real MOSIP 1.2.0.1 Substrate Services Overlay
+# (IDRepo + ID Generator + Masterdata + Keymanager + BioSDK + Object Store + Config Server + Postgres + Keycloak)
+#
+# First run (includes one-shot DB, Keycloak, and Keymanager bootstrap jobs):
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.mosip.yml:docker-compose.mosip-init.yml
+# Subsequent runs on already-initialized volumes (optional):
 #   COMPOSE_FILE=docker-compose.yml:docker-compose.mosip.yml
 
 services:
@@ -14,40 +18,8 @@ services:
       - "${POSTGRES_PORT}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./db/init-idrepo.sql:/docker-entrypoint-initdb.d/init-idrepo.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    restart: unless-stopped
-
-  idrepo:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: runner
-    image: ${PROJECT_NAME}:dev
-    container_name: ${PROJECT_NAME}-idrepo
-    command: ["/app/.venv/bin/python3", "-m", "mock.idrepo"]
-    volumes:
-      - ./src/mock:/app/src/mock:ro
-    environment:
-      PYTHONPATH: "/app/src"
-      POSTGRES_HOST: "postgres"
-      POSTGRES_PORT: 5432
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
-      HOST: "0.0.0.0"
-      PORT: 8080
-    ports:
-      - "${MOSIP_IDREPO_PORT}:8080"
-    depends_on:
-      postgres:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "/app/.venv/bin/python3 -c 'import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8080/health\")' || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -57,21 +29,15 @@ services:
     # Same Keycloak as the Sandbox Kit: 16.1.1 on Java 11, served under /auth.
     image: quay.io/keycloak/keycloak:16.1.1
     container_name: ${PROJECT_NAME}-keycloak
-    # The image adds the admin user to a file on each start and exits when the file already has it,
-    # so a plain restart fails. Clear the file first. The user itself is kept in the data volume.
     entrypoint: ["/bin/sh", "-c", "rm -f /opt/jboss/keycloak/standalone/configuration/keycloak-add-user.json && exec /opt/jboss/tools/docker-entrypoint.sh -b 0.0.0.0"]
     environment:
       KEYCLOAK_USER: ${KEYCLOAK_ADMIN_USER}
       KEYCLOAK_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
-      # Embedded H2 in keycloak_data. Without this the image sees the postgres service on the
-      # network, picks Postgres, and stops because DB_ADDR is not set.
       DB_VENDOR: h2
     ports:
       - "${KEYCLOAK_PORT}:8080"
     volumes:
       - keycloak_data:/opt/jboss/keycloak/standalone/data
-      # Leave this folder empty. scripts/keycloak_face_login.py copies the face-login jar into
-      # standalone/deployments, like the Kit: Keycloak 16 finds the face page only there.
       - ./keycloak/providers:/opt/jboss/keycloak/providers:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/auth/realms/master > /dev/null"]
@@ -81,21 +47,253 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  config-files:
+    build:
+      context: .
+      dockerfile: docker/mosip/Dockerfile
+      target: config-files
+    image: ${PROJECT_NAME}-mosip-config-files:1.2.0.1
+    container_name: ${PROJECT_NAME}-mosip-config-files
+    mem_limit: 128m
+    environment:
+      CONFIG_SERVER_PORT: 8000
+      IDREPO_DB_PASSWORD: ${IDREPO_DB_PASSWORD}
+      IDREPO_AUTH_SECRET: ${IDREPO_AUTH_SECRET}
+      IDREPO_UIN_SALT: ${IDREPO_UIN_SALT}
+      IDREPO_S3_ACCESS_KEY: ${IDREPO_S3_ACCESS_KEY}
+      IDREPO_S3_SECRET_KEY: ${IDREPO_S3_SECRET_KEY}
+      IDREPO_KEYSTORE_PIN: ${IDREPO_KEYSTORE_PIN}
+      IDREPO_CLIENT_ID: ${IDREPO_CLIENT_ID}
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c 'import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8000/health\")' || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  objectstore:
+    image: chrislusf/seaweedfs:3.80
+    container_name: ${PROJECT_NAME}-mosip-objectstore
+    mem_limit: 512m
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        cat > /tmp/s3.json <<EOF
+        {"identities":[{"name":"idrepo","credentials":[{"accessKey":"$$IDREPO_S3_ACCESS_KEY","secretKey":"$$IDREPO_S3_SECRET_KEY"}],"actions":["Admin","Read","List","Tagging","Write"]}]}
+        EOF
+        exec weed server -dir=/data -s3 -s3.port=8333 -s3.config=/tmp/s3.json
+    environment:
+      IDREPO_S3_ACCESS_KEY: ${IDREPO_S3_ACCESS_KEY}
+      IDREPO_S3_SECRET_KEY: ${IDREPO_S3_SECRET_KEY}
+    volumes:
+      - mosip_objectstore:/data
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8333"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 10s
+    restart: unless-stopped
+
+  biosdk-service:
+    build:
+      context: .
+      dockerfile: docker/mosip/Dockerfile
+      target: biosdk
+    image: ${PROJECT_NAME}-mosip-biosdk:1.2.0.1
+    container_name: ${PROJECT_NAME}-mosip-biosdk
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9099/biosdk-service/actuator/health > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
+  masterdata:
+    build:
+      context: .
+      dockerfile: docker/mosip/Dockerfile
+      target: masterdata
+    image: ${PROJECT_NAME}-mosip-masterdata:1.2.0.1
+    container_name: ${PROJECT_NAME}-mosip-masterdata
+    mem_limit: 1536m
+    environment:
+      MOSIP_JAVA_XMS: "256m"
+      MOSIP_JAVA_XMX: "900m"
+      MOSIP_SPRING_CONFIG_NAMES: "application,kernel"
+      MOSIP_SERVER_PORT: "8086"
+      MOSIP_OVERRIDE_FILES: "/config/local.properties:/config/local-kernel.properties"
+      MOSIP_JAR: "/home/mosip/kernel-masterdata-service.jar"
+      IDREPO_DB_PASSWORD: ${IDREPO_DB_PASSWORD}
+      IDREPO_AUTH_SECRET: ${IDREPO_AUTH_SECRET}
+      IDREPO_UIN_SALT: ${IDREPO_UIN_SALT}
+      IDREPO_S3_ACCESS_KEY: ${IDREPO_S3_ACCESS_KEY}
+      IDREPO_S3_SECRET_KEY: ${IDREPO_S3_SECRET_KEY}
+      IDREPO_KEYSTORE_PIN: ${IDREPO_KEYSTORE_PIN}
+      IDREPO_CLIENT_ID: ${IDREPO_CLIENT_ID}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      config-files:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8086/v1/masterdata/actuator/health > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 24
+      start_period: 45s
+    restart: unless-stopped
+
+  keymanager:
+    build:
+      context: .
+      dockerfile: docker/mosip/Dockerfile
+      target: keymanager
+    image: ${PROJECT_NAME}-mosip-keymanager:1.2.0.1
+    container_name: ${PROJECT_NAME}-mosip-keymanager
+    mem_limit: 1536m
+    environment:
+      MOSIP_JAVA_XMS: "256m"
+      MOSIP_JAVA_XMX: "900m"
+      MOSIP_SPRING_CONFIG_NAMES: "application,kernel"
+      MOSIP_SERVER_PORT: "8088"
+      MOSIP_OVERRIDE_FILES: "/config/local.properties:/config/local-kernel.properties:/config/local-keymanager.properties"
+      MOSIP_JAR: "/home/mosip/kernel-keymanager-service.jar"
+      IDREPO_DB_PASSWORD: ${IDREPO_DB_PASSWORD}
+      IDREPO_AUTH_SECRET: ${IDREPO_AUTH_SECRET}
+      IDREPO_UIN_SALT: ${IDREPO_UIN_SALT}
+      IDREPO_S3_ACCESS_KEY: ${IDREPO_S3_ACCESS_KEY}
+      IDREPO_S3_SECRET_KEY: ${IDREPO_S3_SECRET_KEY}
+      IDREPO_KEYSTORE_PIN: ${IDREPO_KEYSTORE_PIN}
+      IDREPO_CLIENT_ID: ${IDREPO_CLIENT_ID}
+    volumes:
+      - mosip_keystore:/keystore
+    depends_on:
+      postgres:
+        condition: service_healthy
+      config-files:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8088/v1/keymanager/actuator/health > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 24
+      start_period: 45s
+    restart: unless-stopped
+
+  idgenerator:
+    build:
+      context: .
+      dockerfile: docker/mosip/Dockerfile
+      target: idgenerator
+    image: ${PROJECT_NAME}-mosip-idgenerator:1.2.0.1
+    container_name: ${PROJECT_NAME}-mosip-idgenerator
+    mem_limit: 1g
+    environment:
+      MOSIP_JAVA_XMS: "256m"
+      MOSIP_JAVA_XMX: "512m"
+      MOSIP_SPRING_CONFIG_NAMES: "application,kernel"
+      MOSIP_SPRING_CLOUD_CONFIG_ENABLED: "true"
+      MOSIP_SPRING_CLOUD_CONFIG_URI: "http://config-files:8000"
+      MOSIP_SPRING_CLOUD_CONFIG_LABEL: "v1.2.0.1"
+      MOSIP_SPRING_CLOUD_CONFIG_NAME: "application,kernel"
+      MOSIP_SERVER_PORT: "8080"
+      MOSIP_OVERRIDE_FILES: "/config/local.properties:/config/local-kernel.properties:/config/local-idgenerator.properties"
+      MOSIP_JAR: "/home/mosip/kernel-idgenerator-service.jar"
+      IDREPO_DB_PASSWORD: ${IDREPO_DB_PASSWORD}
+      IDREPO_AUTH_SECRET: ${IDREPO_AUTH_SECRET}
+      IDREPO_UIN_SALT: ${IDREPO_UIN_SALT}
+      IDREPO_S3_ACCESS_KEY: ${IDREPO_S3_ACCESS_KEY}
+      IDREPO_S3_SECRET_KEY: ${IDREPO_S3_SECRET_KEY}
+      IDREPO_KEYSTORE_PIN: ${IDREPO_KEYSTORE_PIN}
+      IDREPO_CLIENT_ID: ${IDREPO_CLIENT_ID}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      config-files:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/v1/idgenerator/actuator/health > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
+  idrepo:
+    build:
+      context: .
+      dockerfile: docker/mosip/Dockerfile
+      target: idrepo
+    image: ${PROJECT_NAME}-mosip-idrepo:1.2.0.1
+    container_name: ${PROJECT_NAME}-mosip-idrepo
+    mem_limit: 2g
+    environment:
+      MOSIP_JAVA_XMS: "512m"
+      MOSIP_JAVA_XMX: "1g"
+      MOSIP_SPRING_CONFIG_NAMES: "application,id-repository"
+      MOSIP_OVERRIDE_FILES: "/config/local.properties"
+      MOSIP_JAR: "/home/mosip/id-repository-identity-service.jar"
+      IDREPO_DB_PASSWORD: ${IDREPO_DB_PASSWORD}
+      IDREPO_AUTH_SECRET: ${IDREPO_AUTH_SECRET}
+      IDREPO_UIN_SALT: ${IDREPO_UIN_SALT}
+      IDREPO_S3_ACCESS_KEY: ${IDREPO_S3_ACCESS_KEY}
+      IDREPO_S3_SECRET_KEY: ${IDREPO_S3_SECRET_KEY}
+      IDREPO_KEYSTORE_PIN: ${IDREPO_KEYSTORE_PIN}
+      IDREPO_CLIENT_ID: ${IDREPO_CLIENT_ID}
+    ports:
+      - "${MOSIP_IDREPO_PORT}:8090"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      config-files:
+        condition: service_healthy
+      objectstore:
+        condition: service_healthy
+      biosdk-service:
+        condition: service_healthy
+      masterdata:
+        condition: service_healthy
+      keymanager:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8090/idrepository/v1/identity/actuator/health > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    restart: unless-stopped
+
   app:
     environment:
-      MOSIP_IDREPO_BASE_URL: "http://idrepo:8080"
-      MOSIP_IDGENERATOR_BASE_URL: "http://idrepo:8080"
+      MOSIP_IDREPO_BASE_URL: "http://idrepo:8090"
+      MOSIP_IDGENERATOR_BASE_URL: "http://idgenerator:8080"
+      IDREPO_INPROCESS_FALLBACK: "false"
       KEYCLOAK_URL: "http://keycloak:8080/auth"
-      # Browser host. Keycloak 16.1.1 serves under /auth, as on the Kit.
-      KEYCLOAK_PUBLIC_URL: "http://localhost:8080/auth"
+      KEYCLOAK_PUBLIC_URL: "http://localhost:${KEYCLOAK_PORT}/auth"
       KEYCLOAK_INTERNAL_URL: "http://keycloak:8080/auth"
       KEYCLOAK_REALM: ${KEYCLOAK_REALM}
     depends_on:
       idrepo:
-        condition: service_started
+        condition: service_healthy
+      idgenerator:
+        condition: service_healthy
       keycloak:
-        condition: service_started
+        condition: service_healthy
 
 volumes:
   postgres_data:
   keycloak_data:
+  mosip_keystore:
+  mosip_objectstore:

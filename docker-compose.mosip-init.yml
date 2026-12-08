@@ -1,0 +1,105 @@
+# One-shot bootstrap jobs for the Real MOSIP 1.2.0.1 local stack.
+# Pairs with docker-compose.mosip.yml:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.mosip.yml:docker-compose.mosip-init.yml
+#
+# Every job is idempotent (safe to re-run on existing volumes).
+
+services:
+  mosip-db-init:
+    build:
+      context: .
+      dockerfile: docker/mosip/Dockerfile
+      target: db-init
+    image: ${PROJECT_NAME}-mosip-db-init:1.2.0.1
+    container_name: ${PROJECT_NAME}-mosip-db-init
+    environment:
+      POSTGRES_HOST: "postgres"
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      IDREPO_DB_PASSWORD: ${IDREPO_DB_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  mosip-keycloak-init:
+    build:
+      context: .
+      dockerfile: docker/mosip/Dockerfile
+      target: init-python
+    image: ${PROJECT_NAME}-mosip-init-python:1.2.0.1
+    container_name: ${PROJECT_NAME}-mosip-keycloak-init
+    command: ["python3", "/opt/mosip/init/keycloak-init.py"]
+    environment:
+      KEYCLOAK_INTERNAL_URL: "http://keycloak:8080/auth"
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+      KEYCLOAK_ADMIN_USER: ${KEYCLOAK_ADMIN_USER}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      IDREPO_CLIENT_ID: ${IDREPO_CLIENT_ID}
+      IDREPO_CLIENT_SECRET: ${IDREPO_CLIENT_SECRET}
+      IDREPO_AUTH_SECRET: ${IDREPO_AUTH_SECRET}
+      KEYCLOAK_ADMIN_CLIENT_ID: ${KEYCLOAK_ADMIN_CLIENT_ID}
+      KEYCLOAK_ADMIN_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET}
+      KEYCLOAK_OIDC_CLIENT_ID: ${KEYCLOAK_OIDC_CLIENT_ID}
+      KEYCLOAK_OIDC_REDIRECT_URI: ${KEYCLOAK_OIDC_REDIRECT_URI}
+      KEYCLOAK_DESK_REDIRECT_URI: ${KEYCLOAK_DESK_REDIRECT_URI}
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    restart: "no"
+
+  mosip-keymanager-init:
+    build:
+      context: .
+      dockerfile: docker/mosip/Dockerfile
+      target: init-python
+    image: ${PROJECT_NAME}-mosip-init-python:1.2.0.1
+    container_name: ${PROJECT_NAME}-mosip-keymanager-init
+    command: ["python3", "/opt/mosip/init/keymanager-init.py"]
+    environment:
+      KEYCLOAK_INTERNAL_URL: "http://keycloak:8080/auth"
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+      IDREPO_AUTH_SECRET: ${IDREPO_AUTH_SECRET}
+      KEYMANAGER_URL: "http://keymanager:8088"
+    depends_on:
+      keymanager:
+        condition: service_healthy
+      mosip-keycloak-init:
+        condition: service_completed_successfully
+    restart: "no"
+
+  masterdata:
+    depends_on:
+      mosip-db-init:
+        condition: service_completed_successfully
+      mosip-keycloak-init:
+        condition: service_completed_successfully
+
+  keymanager:
+    depends_on:
+      mosip-db-init:
+        condition: service_completed_successfully
+      mosip-keycloak-init:
+        condition: service_completed_successfully
+
+  idgenerator:
+    depends_on:
+      mosip-db-init:
+        condition: service_completed_successfully
+      mosip-keycloak-init:
+        condition: service_completed_successfully
+
+  idrepo:
+    depends_on:
+      mosip-db-init:
+        condition: service_completed_successfully
+      mosip-keycloak-init:
+        condition: service_completed_successfully
+      mosip-keymanager-init:
+        condition: service_completed_successfully
+
+  app:
+    depends_on:
+      mosip-keycloak-init:
+        condition: service_completed_successfully
