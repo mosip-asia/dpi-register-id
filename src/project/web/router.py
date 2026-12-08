@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -16,7 +17,18 @@ router = APIRouter()
 template_path = Path(__file__).parent.joinpath("templates")
 templates = Jinja2Templates(directory=template_path)
 _DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
-_SPA_PREFIXES = ("enroll", "prove", "id", "login", "staff", "desk", "admin", "assets", "models")
+_SPA_PREFIXES = ("enroll", "prove", "id", "login", "staff", "desk", "admin", "assets", "models", "keycloak-face")
+# Files the Keycloak login page loads from register-id for the face check.
+_KEYCLOAK_PAGE_FILES = ("models/", "keycloak-face/")
+
+
+def _keycloak_origin() -> str | None:
+    """scheme://host[:port] of KEYCLOAK_PUBLIC_URL, or None."""
+    public = os.getenv("KEYCLOAK_PUBLIC_URL", "").strip() or os.getenv("KEYCLOAK_URL", "").strip()
+    parts = urlsplit(public)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return None
+    return f"{parts.scheme}://{parts.netloc}"
 
 
 def _spa_index() -> HTMLResponse | None:
@@ -124,7 +136,13 @@ async def get_spa(full_path: str):
     if full_path.startswith(_SPA_PREFIXES) or full_path.startswith("assets/"):
         asset = (_DIST / full_path).resolve()
         if asset.is_file() and str(asset).startswith(str(_DIST.resolve())):
-            return FileResponse(asset)
+            response = FileResponse(asset)
+            origin = _keycloak_origin()
+            if origin and full_path.startswith(_KEYCLOAK_PAGE_FILES):
+                # The face models are fetched from the Keycloak login page.
+                response.headers["Access-Control-Allow-Origin"] = origin
+                response.headers["Vary"] = "Origin"
+            return response
         spa = _spa_index()
         if spa is not None:
             return spa

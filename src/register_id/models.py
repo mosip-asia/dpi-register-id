@@ -243,6 +243,16 @@ class FaceLoginRequest(AuthRequest):
     attempt: str = Field(..., min_length=32, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
 
 
+class FaceLoginCheck(BaseModel):
+    """Face check sent server to server by the Keycloak plug-in. The UIN is Keycloak's first stage."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    uin: str = Field(..., min_length=1, max_length=40)
+    probeDescriptor: list[float] = Field(..., min_length=1, max_length=1024)
+    liveness: ClientLiveness
+
+
 class ProveLookup(BaseModel):
     """Registration number typed on the Prove page (/prove/id)."""
 

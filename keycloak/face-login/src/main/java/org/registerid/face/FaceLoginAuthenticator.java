@@ -1,31 +1,44 @@
 package org.registerid.face;
 
 import java.net.URI;
-import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
 import java.time.Duration;
-import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import javax.ws.rs.core.MultivaluedMap;
 import javax.ws.rs.core.Response;
 import org.keycloak.authentication.AuthenticationFlowContext;
 import org.keycloak.authentication.AuthenticationFlowError;
 import org.keycloak.authentication.Authenticator;
+import org.keycloak.forms.login.LoginFormsProvider;
 import org.keycloak.models.AuthenticatorConfigModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
+import org.keycloak.util.JsonSerialization;
 
 /**
- * Sends the browser to the register-id face page and redeems the posted code
- * with the app. The attempt redeemed is the note on this Keycloak session.
- * This class does not assign roles and does not change a password.
+ * Second stage of the register-id login. The first stage (Keycloak's Username
+ * Form) has already identified the user by UIN.
+ *
+ * <p>This stage shows the face check on the Keycloak login page. The camera
+ * script and face models come from register-id. When the scan is done, the
+ * page posts the result back here, and this class asks register-id, server to
+ * server with the shared secret, whether the face matches the first-stage UIN.
+ * The face is stored and compared by register-id and MOSIP ID Repo, never by
+ * Keycloak.
+ *
+ * <p>This class does not assign roles and does not change a password.
  */
 public final class FaceLoginAuthenticator implements Authenticator {
-    static final String ATTEMPT_NOTE = "register-id-face-attempt";
+    static final String TEMPLATE = "register-id-face.ftl";
+    static final String SECRET_HEADER = "X-Register-Id-Face-Login";
+    static final String NOT_MATCHED = "The face did not match this ID.";
+    static final String UNAVAILABLE = "Face login is not available right now. Try again later.";
+    private static final int MAX_RESULT_LENGTH = 20_000;
     private static final HttpClient HTTP = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(3))
         .followRedirects(HttpClient.Redirect.NEVER)
@@ -38,108 +51,195 @@ public final class FaceLoginAuthenticator implements Authenticator {
             context.attempted();
             return;
         }
-        String appBase = config(context, "appBase");
-        if (appBase.isBlank()) {
-            deny(context);
+        if (context.getUser() == null || config(context, "appBase").isBlank()) {
+            // No first stage: the flow must ask for the UIN (Username Form) before this step.
+            deny(context, UNAVAILABLE);
             return;
         }
-        String attempt = context.getAuthenticationSession().getAuthNote(ATTEMPT_NOTE);
-        if (attempt == null || attempt.isBlank()) {
-            byte[] bytes = new byte[32];
-            new SecureRandom().nextBytes(bytes);
-            attempt = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-            context.getAuthenticationSession().setAuthNote(ATTEMPT_NOTE, attempt);
+        Response page = facePage(context, null);
+        if (page == null) {
+            deny(context, UNAVAILABLE);
+            return;
         }
-        String action = context.getActionUrl(context.generateAccessCode()).toString();
-        String target = trimSlash(appBase)
-            + "/login/face?attempt=" + url(attempt)
-            + "&return=" + url(action);
-        Response response = Response.seeOther(URI.create(target)).build();
-        context.forceChallenge(response);
+        context.challenge(page);
     }
 
     @Override
     public void action(AuthenticationFlowContext context) {
-        String attempt = context.getAuthenticationSession().getAuthNote(ATTEMPT_NOTE);
+        UserModel expected = context.getUser();
+        if (expected == null) {
+            deny(context, UNAVAILABLE);
+            return;
+        }
         MultivaluedMap<String, String> form = context.getHttpRequest().getDecodedFormParameters();
-        String code = form.getFirst("loginCode");
-        String uin = form.getFirst("uin");
-        if (attempt == null || attempt.isBlank() || code == null || code.isBlank() || uin == null || uin.isBlank()) {
-            deny(context);
+        // The UIN always comes from the first stage, never from the browser.
+        String uin = expected.getUsername();
+        String body = checkBody(uin, form.getFirst("faceResult"));
+        if (body == null) {
+            retry(context, "The face check could not be read. Try again.");
             return;
         }
-        String username = redeem(context, code, attempt, uin.trim());
-        if (username == null || username.isBlank()) {
-            deny(context);
-            return;
-        }
-        UserModel user = context.getSession().users().getUserByUsername(context.getRealm(), username);
+        Reply reply = check(context, body);
         // Officers and admins sign in the same way: they are citizens with a role.
-        if (user == null || !user.isEnabled() || !username.equals(uin.trim())) {
-            deny(context);
+        if (reply.accepted && sameUser(uin, reply.username) && expected.isEnabled()) {
+            context.success();
             return;
         }
-        context.setUser(user);
-        context.success();
+        retry(context, reply.message == null ? NOT_MATCHED : reply.message);
     }
 
-    private static String redeem(AuthenticationFlowContext context, String code, String attempt, String uin) {
-        String appBase = redeemBase(context);
-        String secret = config(context, "redeemSecret");
-        if (appBase.isBlank() || secret.isBlank()) {
+    /** True only when register-id accepted the face for the user named in the first stage. */
+    static boolean sameUser(String firstStage, String accepted) {
+        return firstStage != null && !firstStage.isBlank() && firstStage.equals(accepted);
+    }
+
+    /**
+     * The JSON sent to register-id: the first-stage UIN plus the probe and the
+     * liveness report from the page. Any other field from the page is dropped,
+     * so the page cannot choose the UIN. Null when the page result is unusable.
+     */
+    static String checkBody(String uin, String faceResult) {
+        if (uin == null || uin.isBlank() || faceResult == null || faceResult.isBlank()
+            || faceResult.length() > MAX_RESULT_LENGTH) {
             return null;
         }
-        String body = "{\"code\":" + json(code) + ",\"attempt\":" + json(attempt) + ",\"uin\":" + json(uin) + "}";
-        HttpRequest request = HttpRequest.newBuilder(URI.create(trimSlash(appBase) + "/api/login/code/redeem"))
-            .timeout(Duration.ofSeconds(5))
-            .header("Content-Type", "application/json")
-            .header("X-Register-Id-Face-Login", secret)
-            .POST(HttpRequest.BodyPublishers.ofString(body))
-            .build();
         try {
-            HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200) {
+            Object parsed = JsonSerialization.readValue(faceResult, Object.class);
+            if (!(parsed instanceof Map)) {
                 return null;
             }
-            return username(response.body());
+            Map<?, ?> result = (Map<?, ?>) parsed;
+            Object probe = result.get("probeDescriptor");
+            Object liveness = result.get("liveness");
+            if (!(probe instanceof List) || !(liveness instanceof Map)) {
+                return null;
+            }
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("uin", uin);
+            body.put("probeDescriptor", probe);
+            body.put("liveness", liveness);
+            return JsonSerialization.writeValueAsString(body);
         } catch (Exception ex) {
             return null;
         }
     }
 
-    static String username(String body) {
-        if (body == null) {
-            return null;
+    /** register-id's answer. A 401 (wrong secret) has no message: the page shows the general one. */
+    static Reply reply(int status, String body) {
+        Map<?, ?> map = jsonObject(body);
+        String message = status == 401 ? null : text(map.get("message"));
+        if (status != 200) {
+            return new Reply(false, null, message);
         }
-        String marker = "\"username\"";
-        int key = body.indexOf(marker);
-        if (key < 0) {
-            return null;
-        }
-        int colon = body.indexOf(':', key + marker.length());
-        if (colon < 0) {
-            return null;
-        }
-        int open = body.indexOf('"', colon + 1);
-        int close = open < 0 ? -1 : body.indexOf('"', open + 1);
-        if (open < 0 || close < 0) {
-            return null;
-        }
-        return body.substring(open + 1, close);
+        boolean accepted = Boolean.TRUE.equals(map.get("accepted"));
+        return new Reply(accepted, accepted ? text(map.get("username")) : null, message);
     }
 
-    private static void deny(AuthenticationFlowContext context) {
-        Response page = context.form().setError("Face login was not accepted.").createErrorPage(Response.Status.UNAUTHORIZED);
+    private static Reply check(AuthenticationFlowContext context, String body) {
+        String base = appInternalBase(context);
+        String secret = config(context, "redeemSecret");
+        if (base.isBlank() || secret.isBlank()) {
+            return new Reply(false, null, UNAVAILABLE);
+        }
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(base + "/api/login/face/check"))
+            .timeout(Duration.ofSeconds(15))
+            .header("Content-Type", "application/json")
+            .header(SECRET_HEADER, secret)
+            .POST(HttpRequest.BodyPublishers.ofString(body));
+        // register-id records who tried: the person's address and browser, not Keycloak's.
+        String address = context.getConnection() == null ? null : context.getConnection().getRemoteAddr();
+        if (address != null && !address.isBlank()) {
+            request.header("X-Forwarded-For", address);
+        }
+        String agent = context.getHttpRequest().getHttpHeaders().getHeaderString("User-Agent");
+        if (agent != null && !agent.isBlank()) {
+            request.header("User-Agent", agent);
+        }
+        try {
+            HttpResponse<String> response = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            return reply(response.statusCode(), response.body());
+        } catch (Exception ex) {
+            return new Reply(false, null, UNAVAILABLE);
+        }
+    }
+
+    /** The face page with a new single-use challenge from register-id, or null when register-id cannot be reached. */
+    private static Response facePage(AuthenticationFlowContext context, String error) {
+        Map<?, ?> challenge = newChallenge(context);
+        String challengeId = challenge == null ? null : text(challenge.get("challengeId"));
+        if (challengeId == null) {
+            return null;
+        }
+        Object blinks = challenge.get("requiredBlinks");
+        String appBase = trimSlash(config(context, "appBase"));
+        LoginFormsProvider form = context.form()
+            .setAttribute("faceUin", context.getUser().getUsername())
+            .setAttribute("faceChallengeId", challengeId)
+            .setAttribute("faceRequiredBlinks", blinks instanceof Number ? String.valueOf(((Number) blinks).intValue()) : "0")
+            .setAttribute("faceScript", appBase + "/keycloak-face/register-id-face.js")
+            .setAttribute("faceStyle", appBase + "/keycloak-face/register-id-face.css")
+            .setAttribute("faceModels", appBase + "/models");
+        if (error != null) {
+            form.setError(error);
+        }
+        return form.createForm(TEMPLATE);
+    }
+
+    private static Map<?, ?> newChallenge(AuthenticationFlowContext context) {
+        String base = appInternalBase(context);
+        if (base.isBlank()) {
+            return null;
+        }
+        HttpRequest request = HttpRequest.newBuilder(URI.create(base + "/api/face/challenge"))
+            .timeout(Duration.ofSeconds(5))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString("{\"purpose\":\"check\"}"))
+            .build();
+        try {
+            HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+            return response.statusCode() == 200 ? jsonObject(response.body()) : null;
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static void retry(AuthenticationFlowContext context, String message) {
+        Response page = facePage(context, message);
+        if (page == null) {
+            deny(context, UNAVAILABLE);
+            return;
+        }
+        context.failureChallenge(AuthenticationFlowError.INVALID_CREDENTIALS, page);
+    }
+
+    private static void deny(AuthenticationFlowContext context, String message) {
+        Response page = context.form().setError(message).createErrorPage(Response.Status.UNAUTHORIZED);
         context.failureChallenge(AuthenticationFlowError.INVALID_CREDENTIALS, page);
     }
 
     /** Keycloak calls the app server to server. Inside a container, the browser origin is often not reachable. */
-    private static String redeemBase(AuthenticationFlowContext context) {
-        return redeemBase(config(context, "appInternalBase"), config(context, "appBase"));
+    private static String appInternalBase(AuthenticationFlowContext context) {
+        return trimSlash(redeemBase(config(context, "appInternalBase"), config(context, "appBase")));
     }
 
     static String redeemBase(String internal, String browser) {
         return internal == null || internal.isBlank() ? browser : internal;
+    }
+
+    private static Map<?, ?> jsonObject(String body) {
+        if (body == null || body.isBlank()) {
+            return Map.of();
+        }
+        try {
+            Object parsed = JsonSerialization.readValue(body, Object.class);
+            return parsed instanceof Map ? (Map<?, ?>) parsed : Map.of();
+        } catch (Exception ex) {
+            return Map.of();
+        }
+    }
+
+    private static String text(Object value) {
+        return value instanceof String && !((String) value).isBlank() ? (String) value : null;
     }
 
     private static String config(AuthenticationFlowContext context, String name) {
@@ -152,15 +252,19 @@ public final class FaceLoginAuthenticator implements Authenticator {
     }
 
     private static String trimSlash(String value) {
-        return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
+        return value != null && value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
     }
 
-    private static String url(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8);
-    }
+    static final class Reply {
+        final boolean accepted;
+        final String username;
+        final String message;
 
-    private static String json(String value) {
-        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+        Reply(boolean accepted, String username, String message) {
+            this.accepted = accepted;
+            this.username = username;
+            this.message = message;
+        }
     }
 
     @Override

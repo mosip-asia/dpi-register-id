@@ -1,0 +1,138 @@
+/* Face check on the Keycloak login page. Scoped to #register-id-face so the Keycloak theme is not changed. */
+#register-id-face {
+  --face-ink: #494a4b;
+  --face-ink-3: #6d6e6f;
+  --face-accent: #3f6433;
+  --face-stage: #494a4b;
+  --face-ok-wash: #e7f0df;
+  --face-rule: #e4e4e2;
+  --face-danger: #8b3a2f;
+  margin: 16px 0;
+  color: var(--face-ink);
+  font-family: Arial, sans-serif;
+}
+
+#register-id-face .face-scanner {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+#register-id-face .face-stage {
+  --face-ratio: 1.3333;
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  width: min(100%, calc(min(60vh, 420px) * var(--face-ratio)));
+  aspect-ratio: var(--face-ratio);
+  margin: 0 auto;
+  border-radius: 12px;
+  background: var(--face-stage);
+}
+
+#register-id-face .face-stage > .face-video,
+#register-id-face .face-stage > .face-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+#register-id-face .face-overlay { pointer-events: none; }
+
+#register-id-face .face-veil {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--face-stage);
+  color: #ffffff;
+  font-weight: 600;
+  text-align: center;
+}
+
+#register-id-face .face-status { min-height: 32px; }
+
+#register-id-face .face-instruction {
+  margin: 0;
+  color: var(--face-accent);
+  font-size: 1.3rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+#register-id-face .face-meter {
+  margin: 4px 0 0;
+  color: var(--face-accent);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+#register-id-face .face-hint {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--face-ink-3);
+  background: #f7f7f5;
+}
+
+#register-id-face .note {
+  margin: 0;
+  color: var(--face-danger);
+}
+
+#register-id-face .face-sectors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#register-id-face .face-sector {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--face-rule);
+  border-radius: 999px;
+  color: var(--face-ink-3);
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+#register-id-face .face-sector.is-done {
+  border-color: var(--face-accent);
+  background: var(--face-ok-wash);
+  color: var(--face-accent);
+  font-weight: 600;
+}
+
+#register-id-face .visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  border: 0;
+}
+
+#register-id-face .actions { display: flex; gap: 8px; }
+
+#register-id-face .primary {
+  min-height: 40px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--face-accent);
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
+}

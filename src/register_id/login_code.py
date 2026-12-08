@@ -38,6 +38,7 @@ LOGIN_CODE_REJECTED = "login code was not accepted"
 _CODES_FILENAME = "login-codes.json"
 _ATTEMPT = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 _REDEEM_LIMIT = 30
+_FACE_CHECK_LIMIT = 300
 _REDEEM_WINDOW_SECONDS = 60
 _file_lock = threading.Lock()
 _directory_lock = threading.Lock()
@@ -129,11 +130,24 @@ def secret_ok(presented: str | None) -> bool:
 
 def allow_redeem(key: str, *, now: float | None = None) -> bool:
     """At most 30 redeems per minute for one client address."""
+    return _allow("redeem", key, _REDEEM_LIMIT, now)
+
+
+def allow_face_check(key: str, *, now: float | None = None) -> bool:
+    """At most 300 Keycloak face checks per minute for one client address.
+
+    Every check for every person comes from the one Keycloak pod, retries included,
+    so this limit is per Keycloak and not per person. Lock-outs per UIN still apply.
+    """
+    return _allow("face-check", key, _FACE_CHECK_LIMIT, now)
+
+
+def _allow(bucket: str, key: str, limit: int, now: float | None) -> bool:
     clock = time.time() if now is None else now
-    identity = key if isinstance(key, str) and key else "unknown"
+    identity = f"{bucket}:{key if isinstance(key, str) and key else 'unknown'}"
     with _redeem_lock:
         recent = [stamp for stamp in _redeem_hits.get(identity, []) if clock - stamp < _REDEEM_WINDOW_SECONDS]
-        if len(recent) >= _REDEEM_LIMIT:
+        if len(recent) >= limit:
             _redeem_hits[identity] = recent
             return False
         recent.append(clock)

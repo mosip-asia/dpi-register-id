@@ -1,23 +1,28 @@
 #!/usr/bin/env python3
-"""Bind the local Keycloak 16.1.1 browser flow (under /auth) to the face-login provider.
+"""Install the face-login plug-in on local Keycloak 16.1.1 and bind its flow to register-id.
+
+Same as the Kit guide (docs/kit-keycloak-setup.md): the jar goes into
+standalone/deployments, and flow FLOW asks for the UIN, then shows the face
+check on the Keycloak page.
 
 Local only. Refuses any Keycloak host that is not localhost. Does not print
-the redeem secret. The Sandbox Kit is unchanged until it agrees to load the jar.
+the redeem secret.
 """
 
 from __future__ import annotations
 
 import os
-import shutil
+import subprocess
 import sys
+import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import requests
 
 ROOT = Path(__file__).resolve().parents[1]
-FLOW = "register id browser"
-CREDENTIALS = "register-id credentials"
+FLOW = "register id face"
+OLD_FLOW = "register id browser"
 CLIENT_ID = "register-id"
 
 
@@ -84,122 +89,87 @@ def _executions(base: str, realm: str, token: str, alias: str) -> list[dict]:
     ).json()
 
 
-def _ensure_flow(base: str, realm: str, token: str) -> None:
-    aliases = {item.get("alias") for item in _flows(base, realm, token)}
-    if FLOW in aliases:
-        return
+def _ensure_flow(base: str, realm: str, token: str) -> str:
+    """Flow FLOW: Username Form (the UIN), then the face check on the Keycloak page. Both REQUIRED.
+
+    An older flow with the same name is replaced. Returns the face execution id.
+    """
+    _clear_override(base, realm, token)
+    for item in _flows(base, realm, token):
+        if item.get("alias") in {FLOW, OLD_FLOW}:
+            _request("DELETE", f"{base}/admin/realms/{realm}/authentication/flows/{item['id']}", token)
     _request(
         "POST",
-        f"{base}/admin/realms/{realm}/authentication/flows/browser/copy",
+        f"{base}/admin/realms/{realm}/authentication/flows",
         token,
-        json={"newName": FLOW},
+        json={
+            "alias": FLOW,
+            "description": "register-id: UIN (Username Form), then face check.",
+            "providerId": "basic-flow",
+            "topLevel": True,
+            "builtIn": False,
+        },
     )
-
-
-def _add_execution(base: str, realm: str, token: str, alias: str, provider: str) -> None:
-    _request(
-        "POST",
-        f"{base}/admin/realms/{realm}/authentication/flows/{alias}/executions/execution",
-        token,
-        json={"provider": provider},
-    )
-
-
-def _set_requirement(base: str, realm: str, token: str, alias: str, execution: dict, requirement: str) -> None:
-    body = dict(execution)
-    body["requirement"] = requirement
-    _request(
-        "PUT",
-        f"{base}/admin/realms/{realm}/authentication/flows/{alias}/executions",
-        token,
-        json=body,
-    )
-
-
-def _raise_until(base: str, realm: str, token: str, execution_id: str, before_id: str, alias: str) -> None:
-    for _ in range(12):
-        rows = _executions(base, realm, token, alias)
-        by_id = {row.get("id"): row for row in rows}
-        current = by_id.get(execution_id)
-        password = by_id.get(before_id)
-        if current is None or password is None:
-            return
-        if current.get("index", 99) < password.get("index", 0):
-            return
+    alias = quote(FLOW, safe="")
+    for provider in ("auth-username-form", "register-id-face-login"):
         _request(
             "POST",
-            f"{base}/admin/realms/{realm}/authentication/executions/{execution_id}/raise-priority",
+            f"{base}/admin/realms/{realm}/authentication/flows/{alias}/executions/execution",
             token,
+            json={"provider": provider},
         )
+    face = None
+    for row in _executions(base, realm, token, alias):
+        body = dict(row)
+        body["requirement"] = "REQUIRED"
+        _request("PUT", f"{base}/admin/realms/{realm}/authentication/flows/{alias}/executions", token, json=body)
+        if row.get("providerId") == "register-id-face-login":
+            face = row
+    if face is None:
+        raise SystemExit("Face login was not added. Is the jar deployed? Check the Keycloak log for register-id-face-login.jar.")
+    return str(face["id"])
 
 
 def _configure(base: str, realm: str, token: str, execution_id: str, app_base: str, app_internal: str, secret: str) -> None:
-    execution = None
-    for alias in (CREDENTIALS, FLOW):
-        for row in _executions(base, realm, token, alias):
-            if row.get("id") == execution_id:
-                execution = row
-    if execution is None:
-        raise SystemExit("Face login execution was not found.")
-    payload = {
-        "alias": "register-id face login",
-        "config": {"appBase": app_base, "appInternalBase": app_internal, "redeemSecret": secret},
-    }
-    config_id = execution.get("authenticationConfig")
-    if config_id:
-        _request(
-            "PUT",
-            f"{base}/admin/realms/{realm}/authentication/config/{config_id}",
-            token,
-            json=payload,
-        )
-        return
     _request(
         "POST",
         f"{base}/admin/realms/{realm}/authentication/executions/{execution_id}/config",
         token,
-        json=payload,
-    )
-
-
-def _ensure_credentials(base: str, realm: str, token: str) -> str:
-    """Face check or password, both alternative. A conditional sibling would make Keycloak drop the password."""
-    top = _executions(base, realm, token, FLOW)
-    if any(row.get("providerId") == "register-id-face-login" for row in top):
-        for row in top:
-            if row.get("providerId") == "register-id-face-login":
-                return str(row["id"])
-    password = next(row for row in top if row.get("providerId") == "auth-username-password-form")
-    _request(
-        "POST",
-        f"{base}/admin/realms/{realm}/authentication/flows/{FLOW}/executions/flow",
-        token,
         json={
-            "alias": CREDENTIALS,
-            "description": "UIN + face login for register-id citizens and staff.",
-            "provider": "basic-flow",
-            "type": "basic-flow",
+            "alias": "register-id face login",
+            "config": {"appBase": app_base, "appInternalBase": app_internal, "redeemSecret": secret},
         },
     )
-    parent = next(
-        row
-        for row in _executions(base, realm, token, FLOW)
-        if row.get("displayName") == CREDENTIALS or row.get("alias") == CREDENTIALS
-    )
-    _set_requirement(base, realm, token, FLOW, parent, "REQUIRED")
-    _raise_until(base, realm, token, str(parent["id"]), str(password["id"]), FLOW)
-    _set_requirement(base, realm, token, FLOW, password, "DISABLED")
-    _add_execution(base, realm, token, CREDENTIALS, "register-id-face-login")
-    _add_execution(base, realm, token, CREDENTIALS, "auth-username-password-form")
-    face_login = None
-    for row in _executions(base, realm, token, CREDENTIALS):
-        if row.get("providerId") in {"register-id-face-login", "auth-username-password-form"}:
-            _set_requirement(base, realm, token, CREDENTIALS, row, "ALTERNATIVE")
-        if row.get("providerId") == "register-id-face-login":
-            face_login = row
-    if face_login is None:
-        raise SystemExit("Face login execution was not added. Restart Keycloak after the provider jar is in keycloak/providers.")
-    return str(face_login["id"])
+
+
+def _clear_override(base: str, realm: str, token: str) -> None:
+    """Keycloak refuses to delete a flow that a client still uses."""
+    clients = _request("GET", f"{base}/admin/realms/{realm}/clients", token, params={"clientId": CLIENT_ID}).json()
+    for client in clients:
+        if client.get("authenticationFlowBindingOverrides"):
+            client["authenticationFlowBindingOverrides"] = {}
+            _request("PUT", f"{base}/admin/realms/{realm}/clients/{client['id']}", token, json=client)
+
+
+def _deploy_jar(jar: Path) -> None:
+    """Copy the jar into the folder the Kit uses. Keycloak 16 loads the face page only from there."""
+    container = os.environ.get("KEYCLOAK_CONTAINER", "register-id-keycloak").strip()
+    target = f"{container}:/opt/jboss/keycloak/standalone/deployments/{jar.name}"
+    result = subprocess.run(["docker", "cp", str(jar), target], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise SystemExit(f"docker cp to {container} failed: {result.stderr.strip()[:200]}")
+    old = ROOT / "keycloak" / "providers" / jar.name
+    if old.is_file():
+        raise SystemExit(f"Remove {old} and restart Keycloak: the same plug-in must not load twice.")
+    # The deployment scanner picks the file up within a few seconds.
+    for _ in range(30):
+        time.sleep(2)
+        logs = subprocess.run(
+            ["docker", "logs", "--since", "2m", container], capture_output=True, text=True, check=False
+        )
+        if f'Deployed "{jar.name}"' in (logs.stdout + logs.stderr):
+            return
+    raise SystemExit("Keycloak did not report the jar as deployed. Check its log.")
 
 
 def _mapper(base: str, realm: str, token: str, client: dict) -> None:
@@ -246,10 +216,8 @@ def main() -> None:
     jar = ROOT / "keycloak" / "face-login" / "target" / "register-id-face-login.jar"
     if not jar.is_file():
         raise SystemExit("Build keycloak/face-login before running this script.")
-    providers = ROOT / "keycloak" / "providers"
-    providers.mkdir(exist_ok=True)
-    shutil.copyfile(jar, providers / jar.name)
     base = _public_base()
+    _deploy_jar(jar)
     realm = os.environ.get("KEYCLOAK_REALM", "mosip").strip() or "mosip"
     token = _token(base)
     realm_check = requests.get(f"{base}/realms/{realm}", timeout=10)
@@ -266,16 +234,15 @@ def main() -> None:
         raise SystemExit(f"Client {CLIENT_ID} was not found.")
     app_base = os.environ.get("KEYCLOAK_OIDC_REDIRECT_URI", "http://localhost:8000/api/login/callback")
     app_base = app_base.split("/api/login/callback")[0] or "http://localhost:8000"
-    _ensure_flow(base, realm, token)
-    execution_id = _ensure_credentials(base, realm, token)
-    # Keycloak redeems the code server to server. In compose, localhost inside the Keycloak
+    execution_id = _ensure_flow(base, realm, token)
+    # Keycloak checks the face with the app server to server. In compose, localhost inside the Keycloak
     # container is Keycloak itself, so it calls the app by its service name.
     app_internal = os.environ.get("FACE_LOGIN_APP_INTERNAL_URL", "http://app:8000").strip().rstrip("/")
     _configure(base, realm, token, execution_id, app_base, app_internal, secret)
     _mapper(base, realm, token, client)
     fresh = _request("GET", f"{base}/admin/realms/{realm}/clients/{client['id']}", token).json()
     _bind(base, realm, token, fresh)
-    print(f"Face login is bound on local realm {realm}. Restart Keycloak if it was already running before the jar existed.")
+    print(f"Face login is bound on local realm {realm}: flow '{FLOW}' (UIN, then face on the Keycloak page).")
 
 
 if __name__ == "__main__":

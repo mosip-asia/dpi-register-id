@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { activityToken, activityUin, ApiError, loginLogout, myDetails } from "../api";
+import { activityToken, activityUin, ApiError, loginLogout, myDetails, saveActivityToken } from "../api";
 import { IdCard } from "../IdCard";
 import { sameRegistration, useFlow } from "../flow";
 import { ClearBrowser, CopyValue, Frame } from "../ui";
@@ -53,6 +53,7 @@ export function MyId() {
         } else if (!result.uin) {
           setView({ phase: "no-id" });
         } else {
+          saveActivityToken(result.activityToken, result.uin);
           setView({ phase: "in", uin: result.uin, details: result.details ?? {} });
         }
       })

@@ -77,7 +77,7 @@ from register_id.face_descriptor import (
 from register_id.idrepo import get_idrepo_client
 from register_id.idrepo_client import IDRepoClient
 from register_id.keycloak import get_keycloak_client
-from register_id.login_code import issue_code
+from register_id.login_code import FACE_LOGIN_HEADER, allow_face_check, issue_code, secret_ok
 from register_id.oidc import DESK_SESSION_COOKIE_NAME
 from register_id.liveness import create_liveness_challenge, evaluate_liveness
 from register_id.models import (
@@ -89,6 +89,7 @@ from register_id.models import (
     DemographicsUpdate,
     EnrollRequest,
     FaceChallenge,
+    FaceLoginCheck,
     FaceLoginRequest,
     FaceChallengeRequest,
     LivenessChallenge,
@@ -1836,7 +1837,8 @@ def login_face(req: FaceLoginRequest, request: Request):
     return response
 
 
-def _login_code_for(result: AuthResponse, attempt: str) -> str | None:
+def _login_allowed(result: AuthResponse) -> str | None:
+    """The stored UIN when the face matched and login is on for it, else None."""
     if not result.isFaceMatch or not result.compared:
         return None
     stored = str((result.citizen or {}).get("uin") or "").strip()
@@ -1848,9 +1850,83 @@ def _login_code_for(result: AuthResponse, attempt: str) -> str | None:
     if get_keycloak_client().login_enabled(stored) is False:
         # An officer turned this login off (Keycloak holds the switch).
         return None
+    return stored
+
+
+def _login_code_for(result: AuthResponse, attempt: str) -> str | None:
+    stored = _login_allowed(result)
+    if stored is None:
+        return None
     try:
         return issue_code(stored, attempt)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Login attempt is missing.") from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail="The login code could not be stored.") from exc
+
+
+_FACE_CHECK_DENIED = "The face did not match this ID."
+
+
+def _face_check_reply(
+    accepted: bool,
+    *,
+    username: str | None = None,
+    message: str | None = None,
+    status_code: int = 200,
+) -> JSONResponse:
+    body: dict[str, Any] = {"accepted": accepted}
+    if username:
+        body["username"] = username
+    if message:
+        body["message"] = message
+    response = JSONResponse(body, status_code=status_code)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.post("/login/face/check")
+async def login_face_check(request: Request):
+    """
+    Server-to-server face check for the Keycloak face-login plug-in.
+
+    The scan runs on the Keycloak login page. The plug-in sends the probe, the
+    browser's liveness report, and the UIN from Keycloak's first stage, with the
+    shared secret. The check is the same as ``POST /api/login/face``: lock,
+    audit, compare, then login-disabled and the Keycloak switch. No login code
+    is issued. A wrong secret gets 401 and nothing is checked.
+    """
+    client_host = request.client.host if request.client else "unknown"
+    if not allow_face_check(client_host):
+        return _face_check_reply(
+            False, message="Too many face checks. Wait a minute and try again.", status_code=429
+        )
+    if not secret_ok(request.headers.get(FACE_LOGIN_HEADER)):
+        return _face_check_reply(False, status_code=401)
+    try:
+        check = FaceLoginCheck.model_validate(await request.json())
+    except (ValidationError, ValueError):
+        return _face_check_reply(False, message="The face check could not be read. Try again.", status_code=400)
+    auth_req = AuthRequest(uin=check.uin, probeDescriptor=check.probeDescriptor, liveness=check.liveness)
+    token = _CHECK_SERVICE.set("login")
+    try:
+        result = authenticate_citizen_endpoint(auth_req, request)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            return _face_check_reply(False, message="No ID with that number.")
+        readable = isinstance(exc.detail, str) and exc.status_code in (422, 423)
+        return _face_check_reply(False, message=exc.detail if readable else _FACE_CHECK_DENIED)
+    finally:
+        _CHECK_SERVICE.reset(token)
+    if not result.isFaceMatch or not result.compared:
+        return _face_check_reply(False, message=result.message or _FACE_CHECK_DENIED)
+    stored = _login_allowed(result)
+    if stored is None:
+        return _face_check_reply(False, message="Login is turned off for this ID.")
+    lookup = get_keycloak_client().citizen_login_username(stored)
+    if lookup.status == "unavailable":
+        return _face_check_reply(False, message="The login could not be checked. Try again.", status_code=503)
+    if lookup.status != "ready" or not lookup.username:
+        return _face_check_reply(False, message="This ID cannot log in yet.")
+    logger.info("Face login check accepted for %s", stored)
+    return _face_check_reply(True, username=lookup.username)

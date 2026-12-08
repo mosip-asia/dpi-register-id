@@ -338,7 +338,12 @@ export async function loginSession(): Promise<CitizenLogin | null> {
 }
 
 /** The signed-in citizen's own record. uin is null for an account with no ID number. */
-export type MyDetails = { uin: string | null; details: Record<string, string> | null };
+export type MyDetails = {
+  uin: string | null;
+  details: Record<string, string> | null;
+  /** Opens My activity for this login. */
+  activityToken?: string | null;
+};
 
 export async function myDetails(): Promise<MyDetails | null> {
   const response = await fetch("/api/me", { cache: "no-store" });

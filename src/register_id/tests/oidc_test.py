@@ -739,7 +739,9 @@ def test_my_details_needs_a_login():
     assert response.status_code == 401
 
 
-def test_my_details_use_the_session_uin_only(monkeypatch):
+def test_my_details_use_the_session_uin_only(monkeypatch, tmp_path):
+    monkeypatch.setenv("FILE_STORE", "1")
+    monkeypatch.setenv("LOG_DIR", str(tmp_path))
     asked: list[str] = []
 
     class FakeIdRepo:
@@ -757,6 +759,10 @@ def test_my_details_use_the_session_uin_only(monkeypatch):
     assert body["uin"] == "4691579856"
     assert body["details"]["fullName"] == "Ada Lovelace"
     assert body["details"]["city"] == "Bangkok"
+    # My activity opens with this grant: the face check ran on the Keycloak page.
+    from register_id.activity_grant import resolve_grant
+
+    assert resolve_grant(body["activityToken"]) == "4691579856"
 
 
 def test_my_details_for_an_account_with_no_uin():

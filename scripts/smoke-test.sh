@@ -8,7 +8,7 @@
 # 3. Web UI endpoint: GET / (expects register-id branding)
 # 4. Dynamic template endpoint: GET /example/1234 (expects id 1234 rendered)
 # 5. Django system check: uv run django_manage.py check (if available)
-# 6. Face login: /login/face loads, /api/me needs a login, and /api/login/start
+# 6. Face login: /login/face and the Keycloak face script load, /api/me needs a login, and /api/login/start
 #    sends the browser to Keycloak asking for a fresh login. Writes no data.
 #
 # Usage:
@@ -113,6 +113,12 @@ if [ "$FACE_CODE" != "200" ]; then
   log_fail "Face login page /login/face returned HTTP ${FACE_CODE}"
   exit 1
 fi
+# The Keycloak login page loads the camera script from here.
+SCRIPT_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${BASE_URL}/keycloak-face/register-id-face.js")
+if [ "$SCRIPT_CODE" != "200" ]; then
+  log_fail "Keycloak face script /keycloak-face/register-id-face.js returned HTTP ${SCRIPT_CODE}"
+  exit 1
+fi
 ME_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${BASE_URL}/api/me")
 if [ "$ME_CODE" != "401" ]; then
   log_fail "/api/me without a login returned HTTP ${ME_CODE}, expected 401"
@@ -131,7 +137,7 @@ elif [ "$START_CODE" != "302" ] || ! echo "$START_LOCATION" | grep -q "/protocol
 else
   log_ok "Login start goes to Keycloak with prompt=login."
 fi
-log_ok "Face login routes answer: face page 200, /api/me 401."
+log_ok "Face login routes answer: face page 200, Keycloak face script 200, /api/me 401."
 
 echo ""
 echo -e "${GREEN}${BOLD}======================================================================${NC}"

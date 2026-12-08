@@ -2,7 +2,6 @@ package org.registerid.face;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -26,12 +25,6 @@ class AppCallbackTest {
         assertFalse(AppCallback.matches(" "));
         assertFalse(AppCallback.matches("http://localhost:8000/api/login/callback/extra"));
         assertFalse(AppCallback.matches("https://admin.example/admin-ui/callback"));
-    }
-
-    @Test
-    void usernameParserReadsOnlyTheUsernameField() {
-        assertEquals("1234567890", FaceLoginAuthenticator.username("{\"username\":\"1234567890\"}"));
-        assertNull(FaceLoginAuthenticator.username("{\"detail\":\"login code was not accepted\"}"));
     }
 
     @Test

@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 
 from register_id.idrepo_client import get_idrepo_client
 from register_id.keycloak import get_keycloak_client
+from register_id.activity_grant import issue_grant
 from register_id.login_code import (
     FACE_LOGIN_HEADER,
     LOGIN_CODE_REJECTED,
@@ -328,6 +329,11 @@ def my_details(request: Request):
         if details is None:
             raise HTTPException(status_code=404, detail="No ID with that number.")
         body["details"] = details
+        # The face check runs on the Keycloak page, so My activity gets its grant here.
+        try:
+            body["activityToken"] = issue_grant(uin)
+        except (RuntimeError, ValueError):
+            logger.info("My activity grant could not be issued")
     response = JSONResponse(body)
     response.headers["Cache-Control"] = "no-store"
     return response

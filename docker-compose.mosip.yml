@@ -70,8 +70,8 @@ services:
       - "${KEYCLOAK_PORT}:8080"
     volumes:
       - keycloak_data:/opt/jboss/keycloak/standalone/data
-      # scripts/keycloak-face-login.sh copies the jar here. Keycloak 16 loads jars from
-      # /opt/jboss/keycloak/providers. An empty directory starts Keycloak without the provider.
+      # Leave this folder empty. scripts/keycloak_face_login.py copies the face-login jar into
+      # standalone/deployments, like the Kit: Keycloak 16 finds the face page only there.
       - ./keycloak/providers:/opt/jboss/keycloak/providers:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/auth/realms/master > /dev/null"]

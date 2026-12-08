@@ -2,7 +2,12 @@ import type * as FaceApi from "@vladmandic/face-api";
 import { eyeVisibility, measureEyes, type EyeMeasure } from "./liveness";
 
 export const FACE_ENGINE = "face-api-128";
-export const MODEL_URL = "/models";
+let modelUrl = "/models";
+
+/** The Keycloak login page loads the weights from register-id, not from its own origin. Call before the first scan. */
+export function setModelUrl(url: string) {
+  modelUrl = url.replace(/\/+$/, "");
+}
 
 type FaceApiModule = typeof FaceApi;
 export type FaceInput = HTMLVideoElement | HTMLCanvasElement;
@@ -87,9 +92,9 @@ export function loadFaceModels(): Promise<{ backend: string }> {
       const faceapi = await import("@vladmandic/face-api");
       const backend = await selectBackend(faceapi);
       await Promise.all([
-        faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
-        faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
-        faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
+        faceapi.nets.ssdMobilenetv1.loadFromUri(modelUrl),
+        faceapi.nets.faceLandmark68Net.loadFromUri(modelUrl),
+        faceapi.nets.faceRecognitionNet.loadFromUri(modelUrl),
       ]);
       api = faceapi;
       return { backend };
