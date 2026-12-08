@@ -20,6 +20,11 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${PROJECT_NAME}-idrepo.rule=Host(`idrepo.localhost`)"
+      - "traefik.http.routers.${PROJECT_NAME}-idrepo.entrypoints=web"
+      - "traefik.http.services.${PROJECT_NAME}-idrepo.loadbalancer.server.port=8080"
     restart: unless-stopped
 
   idrepo:
@@ -51,6 +56,11 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${PROJECT_NAME}-idrepo.rule=Host(`idrepo.localhost`)"
+      - "traefik.http.routers.${PROJECT_NAME}-idrepo.entrypoints=web"
+      - "traefik.http.services.${PROJECT_NAME}-idrepo.loadbalancer.server.port=8080"
     restart: unless-stopped
 
   keycloak:
@@ -79,6 +89,11 @@ services:
       timeout: 5s
       retries: 30
       start_period: 30s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${PROJECT_NAME}-iam.rule=Host(`iam.localhost`)"
+      - "traefik.http.routers.${PROJECT_NAME}-iam.entrypoints=web"
+      - "traefik.http.services.${PROJECT_NAME}-iam.loadbalancer.server.port=8080"
     restart: unless-stopped
 
   app:

@@ -1,12 +1,13 @@
 # Real MOSIP 1.2.0.1 Substrate Services Overlay
-# (IDRepo + ID Generator + Masterdata + Keymanager + BioSDK + Object Store + Config Server + Postgres + Keycloak + Traefik *.localhost)
+# (IDRepo + ID Generator + Masterdata + Keymanager + BioSDK + Object Store + Config Server + Postgres + Keycloak)
 #
 # First run (includes one-shot DB, Keycloak, and Keymanager bootstrap jobs):
 #   COMPOSE_FILE=docker-compose.yml:docker-compose.mosip.yml:docker-compose.mosip-init.yml
 # Subsequent runs on already-initialized volumes (optional):
 #   COMPOSE_FILE=docker-compose.yml:docker-compose.mosip.yml
 #
-# Local Traefik (*.localhost) routes on TRAEFIK_HTTP_PORT:
+# Direct localhost ports work without Traefik (app :8000, keycloak :8080, idrepo :8081).
+# Add :docker-compose.traefik.yml at the end of COMPOSE_FILE to enable *.localhost URLs on TRAEFIK_HTTP_PORT:
 #   http://register.localhost      -> register-id app (port 8000)
 #   http://iam.localhost           -> Keycloak IAM (port 8080)
 #   http://idrepo.localhost        -> MOSIP IDRepo (port 8090)
@@ -18,19 +19,6 @@
 #   http://config.localhost        -> MOSIP Config Files Server (port 8000)
 
 services:
-  traefik:
-    image: traefik:v3.7
-    container_name: ${PROJECT_NAME}-traefik
-    command:
-      - "--providers.docker=true"
-      - "--providers.docker.exposedbydefault=false"
-      - "--providers.docker.network=${PROJECT_NAME}_default"
-      - "--entrypoints.web.address=:80"
-    ports:
-      - "${TRAEFIK_HTTP_PORT}:80"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    restart: unless-stopped
   postgres:
     image: postgres:15-alpine
     container_name: ${PROJECT_NAME}-postgres
@@ -345,16 +333,9 @@ services:
       MOSIP_IDGENERATOR_BASE_URL: "http://idgenerator:8080"
       IDREPO_INPROCESS_FALLBACK: "false"
       KEYCLOAK_URL: "http://keycloak:8080/auth"
-      KEYCLOAK_PUBLIC_URL: "http://iam.localhost/auth"
+      KEYCLOAK_PUBLIC_URL: "http://localhost:${KEYCLOAK_PORT}/auth"
       KEYCLOAK_INTERNAL_URL: "http://keycloak:8080/auth"
-      KEYCLOAK_OIDC_REDIRECT_URI: "http://register.localhost/api/login/callback"
-      KEYCLOAK_DESK_REDIRECT_URI: "http://register.localhost/api/desk/login/callback"
       KEYCLOAK_REALM: ${KEYCLOAK_REALM}
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.${PROJECT_NAME}-app.rule=Host(`register.localhost`)"
-      - "traefik.http.routers.${PROJECT_NAME}-app.entrypoints=web"
-      - "traefik.http.services.${PROJECT_NAME}-app.loadbalancer.server.port=8000"
     depends_on:
       idrepo:
         condition: service_healthy
