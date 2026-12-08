@@ -158,7 +158,7 @@ MOSIP_STACK_URL=http://localhost:8000 uv run pytest tests/mosip_stack_test.py -v
 |---|---|---|
 | **[`check.sh`](scripts/check.sh)** | Pre-push verification (data guard and tests) | `bash scripts/check.sh` |
 | **[`build-keycloak-plugin.sh`](scripts/build-keycloak-plugin.sh)** | Build Keycloak face-login JAR in Docker into `dist/` | `bash scripts/build-keycloak-plugin.sh` |
-| **[`release.sh`](scripts/release.sh)** | Cut release tag, push to origin, build GHCR images & plugin release assets | `bash scripts/release.sh v0.1.0` |
+| **[`release.sh`](scripts/release.sh)** | Cut release tag, push to origin, build GHCR image & plugin release assets | `bash scripts/release.sh v0.1.0` |
 | **[`release.sh pr`](scripts/release.sh)** | Open promotion PR to `stg` or `main` | `bash scripts/release.sh pr stg` / `pr main` |
 | **[`deploy.sh`](scripts/deploy.sh)** | Deploy stack (Docker Compose or local `uv`) with smoke tests | `bash scripts/deploy.sh dev` |
 | **[`smoke-test.sh`](scripts/smoke-test.sh)** | End-to-end post-deployment health & route checks | `bash scripts/smoke-test.sh http://localhost:8000` |
