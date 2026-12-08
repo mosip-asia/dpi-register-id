@@ -34,6 +34,8 @@ services:
     environment:
       KEYCLOAK_INTERNAL_URL: "http://keycloak:8080/auth"
       KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+      IDREPO_KEYCLOAK_REALM: ${IDREPO_KEYCLOAK_REALM}
+      KEYCLOAK_REALM_IMPORT_FILE: ${KEYCLOAK_REALM_IMPORT_FILE}
       KEYCLOAK_ADMIN_USER: ${KEYCLOAK_ADMIN_USER}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
       IDREPO_CLIENT_ID: ${IDREPO_CLIENT_ID}
@@ -44,6 +46,8 @@ services:
       KEYCLOAK_OIDC_CLIENT_ID: ${KEYCLOAK_OIDC_CLIENT_ID}
       KEYCLOAK_OIDC_REDIRECT_URI: ${KEYCLOAK_OIDC_REDIRECT_URI}
       KEYCLOAK_DESK_REDIRECT_URI: ${KEYCLOAK_DESK_REDIRECT_URI}
+    volumes:
+      - ./dist:/opt/mosip/dist:ro
     depends_on:
       keycloak:
         condition: service_healthy
@@ -59,7 +63,7 @@ services:
     command: ["python3", "/opt/mosip/init/keymanager-init.py"]
     environment:
       KEYCLOAK_INTERNAL_URL: "http://keycloak:8080/auth"
-      KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+      KEYCLOAK_REALM: ${IDREPO_KEYCLOAK_REALM}
       IDREPO_AUTH_SECRET: ${IDREPO_AUTH_SECRET}
       KEYMANAGER_URL: "http://keymanager:8088"
     depends_on:
