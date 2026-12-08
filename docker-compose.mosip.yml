@@ -1,12 +1,36 @@
 # Real MOSIP 1.2.0.1 Substrate Services Overlay
-# (IDRepo + ID Generator + Masterdata + Keymanager + BioSDK + Object Store + Config Server + Postgres + Keycloak)
+# (IDRepo + ID Generator + Masterdata + Keymanager + BioSDK + Object Store + Config Server + Postgres + Keycloak + Traefik *.localhost)
 #
 # First run (includes one-shot DB, Keycloak, and Keymanager bootstrap jobs):
 #   COMPOSE_FILE=docker-compose.yml:docker-compose.mosip.yml:docker-compose.mosip-init.yml
 # Subsequent runs on already-initialized volumes (optional):
 #   COMPOSE_FILE=docker-compose.yml:docker-compose.mosip.yml
+#
+# Local Traefik (*.localhost) routes on TRAEFIK_HTTP_PORT:
+#   http://register.localhost      -> register-id app (port 8000)
+#   http://iam.localhost           -> Keycloak IAM (port 8080)
+#   http://idrepo.localhost        -> MOSIP IDRepo (port 8090)
+#   http://idgenerator.localhost   -> MOSIP ID Generator (port 8080)
+#   http://biosdk.localhost        -> MOSIP BioSDK Server (port 9099)
+#   http://masterdata.localhost    -> MOSIP Masterdata (port 8086)
+#   http://keymanager.localhost    -> MOSIP Keymanager (port 8088)
+#   http://s3.localhost            -> SeaweedFS S3 Object Store (port 8333)
+#   http://config.localhost        -> MOSIP Config Files Server (port 8000)
 
 services:
+  traefik:
+    image: traefik:v3.7
+    container_name: ${PROJECT_NAME}-traefik
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--providers.docker.network=${PROJECT_NAME}_default"
+      - "--entrypoints.web.address=:80"
+    ports:
+      - "${TRAEFIK_HTTP_PORT}:80"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    restart: unless-stopped
   postgres:
     image: postgres:15-alpine
     container_name: ${PROJECT_NAME}-postgres
@@ -45,6 +69,11 @@ services:
       timeout: 5s
       retries: 30
       start_period: 30s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${PROJECT_NAME}-iam.rule=Host(`iam.localhost`)"
+      - "traefik.http.routers.${PROJECT_NAME}-iam.entrypoints=web"
+      - "traefik.http.services.${PROJECT_NAME}-iam.loadbalancer.server.port=8080"
     restart: unless-stopped
 
   config-files:
@@ -69,6 +98,11 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${PROJECT_NAME}-config.rule=Host(`config.localhost`)"
+      - "traefik.http.routers.${PROJECT_NAME}-config.entrypoints=web"
+      - "traefik.http.services.${PROJECT_NAME}-config.loadbalancer.server.port=8000"
     restart: unless-stopped
 
   objectstore:
@@ -94,6 +128,11 @@ services:
       timeout: 3s
       retries: 15
       start_period: 10s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${PROJECT_NAME}-s3.rule=Host(`s3.localhost`)"
+      - "traefik.http.routers.${PROJECT_NAME}-s3.entrypoints=web"
+      - "traefik.http.services.${PROJECT_NAME}-s3.loadbalancer.server.port=8333"
     restart: unless-stopped
 
   biosdk-service:
@@ -110,6 +149,11 @@ services:
       timeout: 5s
       retries: 20
       start_period: 30s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${PROJECT_NAME}-biosdk.rule=Host(`biosdk.localhost`)"
+      - "traefik.http.routers.${PROJECT_NAME}-biosdk.entrypoints=web"
+      - "traefik.http.services.${PROJECT_NAME}-biosdk.loadbalancer.server.port=9099"
     restart: unless-stopped
 
   masterdata:
@@ -147,6 +191,11 @@ services:
       timeout: 5s
       retries: 24
       start_period: 45s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${PROJECT_NAME}-masterdata.rule=Host(`masterdata.localhost`)"
+      - "traefik.http.routers.${PROJECT_NAME}-masterdata.entrypoints=web"
+      - "traefik.http.services.${PROJECT_NAME}-masterdata.loadbalancer.server.port=8086"
     restart: unless-stopped
 
   keymanager:
@@ -186,6 +235,11 @@ services:
       timeout: 5s
       retries: 24
       start_period: 45s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${PROJECT_NAME}-keymanager.rule=Host(`keymanager.localhost`)"
+      - "traefik.http.routers.${PROJECT_NAME}-keymanager.entrypoints=web"
+      - "traefik.http.services.${PROJECT_NAME}-keymanager.loadbalancer.server.port=8088"
     restart: unless-stopped
 
   idgenerator:
@@ -227,6 +281,11 @@ services:
       timeout: 5s
       retries: 20
       start_period: 30s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${PROJECT_NAME}-idgenerator.rule=Host(`idgenerator.localhost`)"
+      - "traefik.http.routers.${PROJECT_NAME}-idgenerator.entrypoints=web"
+      - "traefik.http.services.${PROJECT_NAME}-idgenerator.loadbalancer.server.port=8080"
     restart: unless-stopped
 
   idrepo:
@@ -273,6 +332,11 @@ services:
       timeout: 5s
       retries: 30
       start_period: 60s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${PROJECT_NAME}-idrepo.rule=Host(`idrepo.localhost`)"
+      - "traefik.http.routers.${PROJECT_NAME}-idrepo.entrypoints=web"
+      - "traefik.http.services.${PROJECT_NAME}-idrepo.loadbalancer.server.port=8090"
     restart: unless-stopped
 
   app:
@@ -281,9 +345,16 @@ services:
       MOSIP_IDGENERATOR_BASE_URL: "http://idgenerator:8080"
       IDREPO_INPROCESS_FALLBACK: "false"
       KEYCLOAK_URL: "http://keycloak:8080/auth"
-      KEYCLOAK_PUBLIC_URL: "http://localhost:${KEYCLOAK_PORT}/auth"
+      KEYCLOAK_PUBLIC_URL: "http://iam.localhost/auth"
       KEYCLOAK_INTERNAL_URL: "http://keycloak:8080/auth"
+      KEYCLOAK_OIDC_REDIRECT_URI: "http://register.localhost/api/login/callback"
+      KEYCLOAK_DESK_REDIRECT_URI: "http://register.localhost/api/desk/login/callback"
       KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${PROJECT_NAME}-app.rule=Host(`register.localhost`)"
+      - "traefik.http.routers.${PROJECT_NAME}-app.entrypoints=web"
+      - "traefik.http.services.${PROJECT_NAME}-app.loadbalancer.server.port=8000"
     depends_on:
       idrepo:
         condition: service_healthy
