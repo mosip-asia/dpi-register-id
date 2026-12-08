@@ -340,6 +340,7 @@ def test_enroll_failure_log_drops_non_json_body(monkeypatch, caplog):
 def test_remote_read_sends_keycloak_cookie(monkeypatch):
     secret = "idrepo-secret-do-not-log"
     monkeypatch.setenv("KEYCLOAK_INTERNAL_URL", "http://keycloak.test/auth")
+    monkeypatch.delenv("IDREPO_KEYCLOAK_REALM", raising=False)
     monkeypatch.setenv("KEYCLOAK_REALM", "mosip")
     monkeypatch.setenv("IDREPO_CLIENT_ID", "idrepo-client")
     monkeypatch.setenv("IDREPO_CLIENT_SECRET", secret)
@@ -388,6 +389,42 @@ def test_remote_read_sends_keycloak_cookie(monkeypatch):
     clock["now"] = 1_060.0
     client.get_identity("1234567890")
     assert len(posts) == 2
+
+
+def test_idrepo_keycloak_realm_overrides_app_realm(monkeypatch):
+    monkeypatch.setenv("KEYCLOAK_INTERNAL_URL", "http://keycloak.test/auth")
+    monkeypatch.setenv("KEYCLOAK_REALM", "register-id")
+    monkeypatch.setenv("IDREPO_KEYCLOAK_REALM", "mosip")
+    monkeypatch.setenv("IDREPO_CLIENT_ID", "idrepo-client")
+    monkeypatch.setenv("IDREPO_CLIENT_SECRET", "sec")
+    seen_urls: list[str] = []
+
+    class Response:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    def post(url, data=None, timeout=None, **kwargs):
+        seen_urls.append(url)
+        return Response(200, {"access_token": "tok-1", "expires_in": 90})
+
+    def get(url, params=None, headers=None, timeout=None):
+        return Response(200, {"response": {"identity": {"UIN": "1234567890", "fullName": "Ada"}}})
+
+    monkeypatch.setattr("register_id.idrepo_client.requests.post", post)
+    monkeypatch.setattr("register_id.idrepo_client.requests.get", get)
+    client = IDRepoClient(base_url="http://idrepo.test", enable_inprocess_fallback=False)
+    assert client.get_identity("1234567890") is not None
+    assert seen_urls == ["http://keycloak.test/auth/realms/mosip/protocol/openid-connect/token"]
+
+    monkeypatch.delenv("IDREPO_KEYCLOAK_REALM")
+    seen_urls.clear()
+    client_fallback = IDRepoClient(base_url="http://idrepo.test", enable_inprocess_fallback=False)
+    assert client_fallback.get_identity("1234567890") is not None
+    assert seen_urls == ["http://keycloak.test/auth/realms/register-id/protocol/openid-connect/token"]
 
 
 def test_generate_uin_without_fallback_does_not_invent_a_uin(monkeypatch):
