@@ -46,6 +46,8 @@ def _scoped_keycloak_url(name: str) -> str:
 KEYCLOAK_PUBLIC_URL = _scoped_keycloak_url("KEYCLOAK_PUBLIC_URL")
 KEYCLOAK_INTERNAL_URL = _scoped_keycloak_url("KEYCLOAK_INTERNAL_URL")
 KEYCLOAK_REALM = os.getenv("KEYCLOAK_REALM", "mosip")
+# User attribute the Keycloak login flow reads to offer face ("true") or password ("false").
+FACE_ATTRIBUTE = "face"
 
 
 def _keycloak_call(method: str, url: str, *, idempotent: bool = False, **kwargs):
@@ -177,9 +179,11 @@ class KeycloakBridgeClient:
         full_name: str,
         email: str,
         password: str | None,
+        face: bool | None = None,
     ) -> ProvisionResult:
         """
         Creates a citizen user. A Keycloak 409 means that account already exists.
+        face sets the user attribute the login flow uses to choose face or password.
         The password is not reset.
 
         password is the credential the citizen chose. There is no default.
@@ -199,7 +203,7 @@ class KeycloakBridgeClient:
             )
 
         username = uin
-        payload = _user_payload(uin, full_name, email, username, password)
+        payload = _user_payload(uin, full_name, email, username, password, face)
         users_url = f"{self.base_url}/admin/realms/{self.realm}/users"
         headers = _auth_headers(admin_token)
 
@@ -240,6 +244,29 @@ class KeycloakBridgeClient:
             return ProvisionResult(False, False, "admin token unavailable")
 
         del email
+
+        def change(payload: dict[str, Any]) -> None:
+            payload["enabled"] = enabled
+
+        return self._update_uin_user(admin_token, uin, change, missing_ok=not enabled, done="enabled updated")
+
+    def set_face(self, uin: str, has_face: bool) -> ProvisionResult:
+        """Set the face attribute: the login flow offers face when it is true, password when false."""
+        if not self.base_url or not self.realm:
+            return ProvisionResult(False, False, "keycloak is not configured")
+        admin_token = self.get_admin_token()
+        if not admin_token:
+            return ProvisionResult(False, False, "admin token unavailable")
+
+        def change(payload: dict[str, Any]) -> None:
+            attributes = dict(payload.get("attributes") or {})
+            attributes[FACE_ATTRIBUTE] = ["true" if has_face else "false"]
+            payload["attributes"] = attributes
+
+        return self._update_uin_user(admin_token, uin, change, missing_ok=True, done="face updated")
+
+    def _update_uin_user(self, admin_token: str, uin: str, change, *, missing_ok: bool, done: str) -> ProvisionResult:
+        """Find the one realm user carrying this UIN, apply change, and PUT it back."""
         users_url = f"{self.base_url}/admin/realms/{self.realm}/users"
         headers = _auth_headers(admin_token)
         try:
@@ -267,17 +294,15 @@ class KeycloakBridgeClient:
         if len(matches) > 1:
             return ProvisionResult(False, False, "multiple realm users")
         if not matches:
-            if enabled:
-                return ProvisionResult(False, False, "no realm user")
-            return ProvisionResult(True, False, "no realm user")
+            return ProvisionResult(missing_ok, False, "no realm user")
         user = matches[0]
         user_id = user.get("id")
         if not user_id:
             return ProvisionResult(False, False, "existing user id missing")
-        # PUT replaces the user. Send the current representation with enabled
-        # changed so the uin attribute is not cleared. Never send credentials.
+        # PUT replaces the user. Send the current representation with one change
+        # so the uin attribute is not cleared. Never send credentials.
         payload = {key: value for key, value in user.items() if key != "credentials"}
-        payload["enabled"] = enabled
+        change(payload)
         try:
             updated = _keycloak_call(
                 "put",
@@ -287,10 +312,10 @@ class KeycloakBridgeClient:
                 headers=headers,
             )
         except requests.RequestException:
-            logger.error("Keycloak enabled update failed")
+            logger.error("Keycloak user update failed")
             return ProvisionResult(False, False, "network error")
         if updated.status_code in (200, 204):
-            return ProvisionResult(True, False, "enabled updated")
+            return ProvisionResult(True, False, done)
         return ProvisionResult(False, False, f"keycloak status {updated.status_code}")
 
     def login_enabled(self, uin: str) -> bool | None:
@@ -545,6 +570,7 @@ def _user_payload(
     email: str,
     username: str,
     password: str | None,
+    face: bool | None = None,
 ) -> dict[str, Any]:
     name_parts = full_name.strip().split()
     first_name = name_parts[0] if name_parts else "Citizen"
@@ -556,6 +582,8 @@ def _user_payload(
         "enabled": True,
         "attributes": {"uin": [uin]},
     }
+    if face is not None:
+        payload["attributes"][FACE_ATTRIBUTE] = ["true" if face else "false"]
     if email:
         payload["email"] = email
     if password is not None:

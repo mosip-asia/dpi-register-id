@@ -15,6 +15,31 @@ class FaceLoginAuthenticatorTest {
         + "\"sweepYaws\":[-0.4,-0.2,0,0.2,0.4]}}";
 
     @Test
+    void aUserWithAFaceGetsTheFaceStep() {
+        assertTrue(FaceLoginAuthenticator.hasFace("true", false));
+        assertTrue(FaceLoginAuthenticator.hasFace("true", true));
+    }
+
+    @Test
+    void keycloakMayAlwaysListTheFaceStep() {
+        // A false answer makes Keycloak 16 show "credential setup required" after "Try another way".
+        assertTrue(new FaceLoginAuthenticator().configuredFor(null, null, null));
+    }
+
+    @Test
+    void aUserWithoutAFaceGetsThePassword() {
+        assertFalse(FaceLoginAuthenticator.hasFace("false", true));
+        assertFalse(FaceLoginAuthenticator.hasFace("false", false));
+    }
+
+    @Test
+    void anOlderUserWithoutTheAttributeIsAFaceUserUnlessItHasAPassword() {
+        assertTrue(FaceLoginAuthenticator.hasFace(null, false));
+        assertFalse(FaceLoginAuthenticator.hasFace(null, true));
+        assertFalse(FaceLoginAuthenticator.hasFace(" ", true));
+    }
+
+    @Test
     void theFaceMustBelongToTheUinTypedOnTheKeycloakPage() {
         assertTrue(FaceLoginAuthenticator.sameUser("4691579856", "4691579856"));
     }

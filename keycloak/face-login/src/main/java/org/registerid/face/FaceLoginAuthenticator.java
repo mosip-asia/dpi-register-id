@@ -18,11 +18,14 @@ import org.keycloak.models.AuthenticatorConfigModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
+import org.keycloak.models.credential.PasswordCredentialModel;
 import org.keycloak.util.JsonSerialization;
 
 /**
- * Second stage of the register-id login. The first stage (Keycloak's Username
- * Form) has already identified the user by UIN.
+ * Second stage of the login, next to Keycloak's Password Form as an ALTERNATIVE.
+ * The first stage (Keycloak's Username Form) has already identified the user.
+ * A user without a face skips this step (see isFaceUser) and gets the password;
+ * a user with a face and a password can switch with "Try another way".
  *
  * <p>This stage shows the face check on the Keycloak login page. The camera
  * script and face models come from register-id. When the scan is done, the
@@ -35,6 +38,7 @@ import org.keycloak.util.JsonSerialization;
  */
 public final class FaceLoginAuthenticator implements Authenticator {
     static final String TEMPLATE = "register-id-face.ftl";
+    static final String FACE_ATTRIBUTE = "face";
     static final String SECRET_HEADER = "X-Register-Id-Face-Login";
     static final String NOT_MATCHED = "The face did not match this ID.";
     static final String UNAVAILABLE = "Face login is not available right now. Try again later.";
@@ -46,14 +50,14 @@ public final class FaceLoginAuthenticator implements Authenticator {
 
     @Override
     public void authenticate(AuthenticationFlowContext context) {
-        String redirect = context.getAuthenticationSession().getRedirectUri();
-        if (!AppCallback.matches(redirect)) {
-            context.attempted();
-            return;
-        }
         if (context.getUser() == null || config(context, "appBase").isBlank()) {
             // No first stage: the flow must ask for the UIN (Username Form) before this step.
             deny(context, UNAVAILABLE);
+            return;
+        }
+        if (!isFaceUser(context.getSession(), context.getRealm(), context.getUser())) {
+            // No face: let the Password Form, the other ALTERNATIVE, take over.
+            context.attempted();
             return;
         }
         Response page = facePage(context, null);
@@ -269,12 +273,34 @@ public final class FaceLoginAuthenticator implements Authenticator {
 
     @Override
     public boolean requiresUser() {
-        return false;
+        return true;
     }
 
+    /**
+     * Always true. Keycloak 16 lists this step under "Try another way" without asking
+     * configuredFor, and a false answer there ends in "credential setup required".
+     * authenticate decides instead, with isFaceUser.
+     */
     @Override
     public boolean configuredFor(KeycloakSession session, RealmModel realm, UserModel user) {
         return true;
+    }
+
+    /**
+     * register-id sets the user attribute {@value #FACE_ATTRIBUTE} to "true" or "false".
+     * A user without the attribute (made before it existed) counts as a face user
+     * unless it has a password.
+     */
+    static boolean isFaceUser(KeycloakSession session, RealmModel realm, UserModel user) {
+        boolean hasPassword = session.userCredentialManager().isConfiguredFor(realm, user, PasswordCredentialModel.TYPE);
+        return hasFace(user.getFirstAttribute(FACE_ATTRIBUTE), hasPassword);
+    }
+
+    static boolean hasFace(String attribute, boolean hasPassword) {
+        if (attribute == null || attribute.isBlank()) {
+            return !hasPassword;
+        }
+        return "true".equalsIgnoreCase(attribute.trim());
     }
 
     @Override

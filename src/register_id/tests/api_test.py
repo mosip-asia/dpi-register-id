@@ -798,6 +798,8 @@ def test_api_enroll_makes_the_face_login_user_without_a_password(monkeypatch):
     assert made[0]["uin"] == response.json()["uin"]
     assert made[0]["password"] is None
     assert made[0]["email"] == ""
+    # A photo-hash enrol stores no face template, so the login flow must not offer face.
+    assert made[0]["face"] is False
 
 
 def test_api_enroll_login_not_ready_when_keycloak_409_is_not_this_uin(monkeypatch):

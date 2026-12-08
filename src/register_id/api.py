@@ -865,6 +865,10 @@ def delete_citizen_face(
             request=request,
         )
         raise HTTPException(status_code=404, detail=f"Face for UIN '{uin}' was not deleted.")
+    # The login flow now offers the password instead of the face. The face is gone either way.
+    face_flag = get_keycloak_client().set_face(uin, False)
+    if not face_flag:
+        logger.warning("Face attribute not cleared in Keycloak for %s: %s", uin, face_flag.detail)
     _mutation(
         actor,
         uin,
@@ -1465,14 +1469,15 @@ def enroll_citizen_endpoint(req: EnrollRequest, request: Request):
             mail,
         )
 
-    payload["loginReady"] = _face_login_user(uin, req)
+    payload["loginReady"] = _face_login_user(uin, req, bool(payload.get("cbeffGenerated")))
     mark_consumed(attempt)
     return payload
 
 
-def _face_login_user(uin: str, req: EnrollRequest) -> bool:
+def _face_login_user(uin: str, req: EnrollRequest, face: bool) -> bool:
     """
     Make the Keycloak user for UIN + face login. It has no password.
+    face (a face was stored) sets the attribute the login flow uses to offer face or password.
 
     The ID is already stored, so a Keycloak failure does not fail the enrolment.
     It is logged and reported as loginReady false.
@@ -1480,13 +1485,15 @@ def _face_login_user(uin: str, req: EnrollRequest) -> bool:
     keycloak = get_keycloak_client()
     # No email: the login is keyed on the UIN, and Keycloak refuses a second user
     # with an email another citizen already used (a family can share one).
-    result = keycloak.provision_citizen(uin=uin, full_name=req.fullName, email="", password=None)
+    result = keycloak.provision_citizen(uin=uin, full_name=req.fullName, email="", password=None, face=face)
     if result.ok:
         logger.info("Face login user ready for %s", uin)
         return True
     if result.detail == "account already exists":
         # A 409 can also mean a clash on another field. Ready only when the UIN user is really there.
         ready = keycloak.citizen_login_username(uin).status == "ready"
+        if ready:
+            keycloak.set_face(uin, face)
         logger.info("Face login user for %s already existed: %s", uin, "ready" if ready else "not usable")
         return ready
     logger.warning("Face login user not made for %s: %s", uin, result.detail)

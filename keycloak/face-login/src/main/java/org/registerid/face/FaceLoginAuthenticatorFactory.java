@@ -25,7 +25,7 @@ public final class FaceLoginAuthenticatorFactory implements AuthenticatorFactory
 
     @Override
     public String getDisplayType() {
-        return "Register ID face login";
+        return "Face";
     }
 
     @Override
@@ -54,7 +54,7 @@ public final class FaceLoginAuthenticatorFactory implements AuthenticatorFactory
 
     @Override
     public String getHelpText() {
-        return "Replaces the password with the register-id UIN and face check, for citizen and staff logins to register-id.";
+        return "Log in with your face, using the camera.";
     }
 
     @Override

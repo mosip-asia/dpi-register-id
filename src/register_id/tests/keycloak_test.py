@@ -446,6 +446,59 @@ def test_face_login_user_has_no_password(monkeypatch):
     assert "email" not in calls[0]
 
 
+
+def test_face_login_user_records_whether_it_has_a_face(monkeypatch):
+    calls: list[dict] = []
+
+    def post(url: str, data=None, json=None, headers=None, timeout=None):
+        if url.endswith("/protocol/openid-connect/token"):
+            return FakeResponse(200, {"access_token": ADMIN_TOKEN})
+        calls.append(json)
+        return FakeResponse(201)
+
+    monkeypatch.setattr(keycloak.requests, "post", post)
+    assert make_client().provision_citizen(UIN, FULL_NAME, "", None, face=True)
+    assert make_client().provision_citizen(UIN, FULL_NAME, "", None, face=False)
+
+    assert calls[0]["attributes"] == {"uin": [UIN], "face": ["true"]}
+    assert calls[1]["attributes"] == {"uin": [UIN], "face": ["false"]}
+
+
+def test_set_face_keeps_the_uin_and_sends_no_credentials(monkeypatch):
+    stored = {"id": "user-1", "username": UIN, "enabled": True,
+              "attributes": {"uin": [UIN], "face": ["true"]}, "credentials": [{"type": "password"}]}
+    sent: list[dict] = []
+
+    def post(url, data=None, json=None, headers=None, timeout=None):
+        return FakeResponse(200, {"access_token": ADMIN_TOKEN})
+
+    def get(url, params=None, headers=None, timeout=None):
+        return FakeResponse(200, [stored])
+
+    def put(url, json=None, headers=None, timeout=None):
+        sent.append(json)
+        return FakeResponse(204)
+
+    monkeypatch.setattr(keycloak.requests, "post", post)
+    monkeypatch.setattr(keycloak.requests, "get", get)
+    monkeypatch.setattr(keycloak.requests, "put", put)
+    result = make_client().set_face(UIN, False)
+
+    assert result.ok is True
+    assert sent[0]["attributes"] == {"uin": [UIN], "face": ["false"]}
+    assert sent[0]["enabled"] is True
+    assert "credentials" not in sent[0]
+
+
+def test_set_face_without_a_realm_user_is_done(monkeypatch):
+    monkeypatch.setattr(keycloak.requests, "post", lambda *a, **k: FakeResponse(200, {"access_token": ADMIN_TOKEN}))
+    monkeypatch.setattr(keycloak.requests, "get", lambda *a, **k: FakeResponse(200, []))
+
+    result = make_client().set_face(UIN, False)
+
+    assert result.ok is True
+    assert result.detail == "no realm user"
+
 class FakeRealm:
     """A realm with users, realm roles, and role mappings, behind the admin API."""
 
