@@ -150,6 +150,32 @@ bash scripts/check.sh
 MOSIP_STACK_URL=http://localhost:8000 uv run pytest tests/mosip_stack_test.py -v
 ```
 
+### 7. Two-Stage Keycloak Login (UIN, then Face or Password)
+Stage 1 asks for a UIN, username or email. Stage 2 shows the camera to a user with a face and the password form to everyone else. A user with both can switch with "Try Another Way".
+
+Set `FACE_LOGIN_REDEEM_SECRET` in `.env` to any long random text first.
+
+Build the plug-in once. It goes to `dist/`, and the local Keycloak loads it from there on every start:
+```bash
+bash scripts/build-keycloak-plugin.sh
+docker compose restart keycloak
+```
+
+**Realm `mosip` (the local stack's realm):** let the script set up the flow.
+```bash
+mkdir -p keycloak/face-login/target && cp dist/register-id-face-login.jar keycloak/face-login/target/
+uv run python scripts/keycloak_face_login.py
+```
+
+**A new realm from JSON:** the generator's face mode writes the same flow as a file.
+```bash
+uv run python scripts/generate-keycloak-realm.py --mode face --generate-secrets --admin-username deskadmin
+```
+- Local stack: set `KEYCLOAK_REALM_IMPORT_FILE=register-id-realm-face.json` in `.env` and run `docker compose up -d`. The Keycloak init job imports it.
+- Any other Keycloak 16.1.1: copy `dist/register-id-face-login.jar` into `standalone/deployments/`, then in the admin console choose **Add realm → Select file →** `dist/register-id-realm-face.json` **→ Create**.
+
+The file holds secrets and stays in `dist/`, which git ignores. It creates a new realm (default name `register-id`); it does not change an existing `mosip` realm.
+
 ---
 
 ## 🛠️ Operational Scripts (`scripts/`)
