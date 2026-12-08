@@ -50,7 +50,7 @@ flowchart TD
    - **`dev` (Default)**: Daily development and feature branches fork/merge here. Pushes do not auto-deploy.
    - **`stg`** and **`main`**: Promotion PRs (`bash scripts/release.sh pr stg` / `pr main`). A Kit environment is installed from the [deployment manual](docs/deployment-manual.md). Merging those branches still runs the legacy SSH host workflow described in [`docs/deployment.md`](docs/deployment.md).
    - Docker Compose is for local development. Staging and production are the Helm chart in [`helm/register-id`](helm/register-id). The Sandbox Kit owns ingress.
-2. **Release & GHCR**: Releases are cut from `dev` using `bash scripts/release.sh vX.Y.Z`. Pushing the tag triggers CI tests and builds/pushes Docker images to GitHub Container Registry (`ghcr.io/mosip-asia/dpi-register-id`).
+2. **Release & GHCR**: Releases are cut from `dev` using `bash scripts/release.sh vX.Y.Z`. Pushing the tag triggers CI tests, pushes the Docker image to GitHub Container Registry (`ghcr.io/mosip-asia/dpi-register-id`), and attaches `register-id-face-login.jar` + `.sha256` to the GitHub Release.
 3. **Configuration**: Strictly one [`.env.example`](.env.example) template. Local setup is `cp .env.example .env`.
 4. **Data Hygiene**: Never commit spreadsheets, database dumps, credentials, or raw PII. Enforced locally and in CI via `bash scripts/check-data-guard.sh`.
 
@@ -147,34 +147,77 @@ bash scripts/check.sh
 
 ### 6. Run Live MOSIP Stack Functional Tests
 ```bash
+# Direct localhost ports (mosip realm)
 MOSIP_STACK_URL=http://localhost:8000 uv run pytest tests/mosip_stack_test.py -v
+
+# Traefik *.localhost + dedicated register-id realm
+MOSIP_STACK_URL=http://register.localhost \
+MOSIP_IDREPO_HEALTH_URL=http://idrepo.localhost/idrepository/v1/identity/actuator/health \
+MOSIP_KEYCLOAK_URL=http://iam.localhost/auth \
+MOSIP_KEYCLOAK_REALM=register-id \
+uv run pytest tests/mosip_stack_test.py -v
 ```
 
 ### 7. Two-Stage Keycloak Login (UIN, then Face or Password)
 Stage 1 asks for a UIN, username or email. Stage 2 shows the camera to a user with a face and the password form to everyone else. A user with both can switch with "Try Another Way".
 
-Set `FACE_LOGIN_REDEEM_SECRET` in `.env` to any long random text first.
-
-Build the plug-in once. It goes to `dist/`, and the local Keycloak loads it from there on every start:
+Build the plug-in JAR inside Docker (**no local Java or Maven required**). It exports to `dist/`, and local Keycloak copies it into `standalone/deployments/` on every container start:
 ```bash
 bash scripts/build-keycloak-plugin.sh
-docker compose restart keycloak
+docker compose restart keycloak   # required if keycloak was already running before the JAR was built
 ```
 
-**Realm `mosip` (the local stack's realm):** let the script set up the flow.
+**Option 1 — Dedicated realm (`register-id`, keeps MOSIP's `mosip` realm untouched):**
+1. Set `FACE_LOGIN_REDEEM_SECRET` and `KEYCLOAK_ADMIN_CLIENT_SECRET` in `.env` first (so `generate-keycloak-realm.py` reads the exact same secrets `app` uses).
+2. Generate both the face-login (`dist/register-id-realm-face.json`) and password-only (`dist/register-id-realm.json`) realm JSONs with your chosen initial desk admin user:
+   ```bash
+   uv run python scripts/generate-keycloak-realm.py \
+     --mode both \
+     --realm register-id \
+     --app-base http://register.localhost \
+     --extra-redirect-uri http://localhost:8000/api/login/callback \
+     --extra-redirect-uri http://localhost:8000/api/desk/login/callback \
+     --admin-username deskadmin
+   ```
+   *(Prompts interactively for the initial admin password and writes `0600` files in `dist/`, which git ignores.)*
+3. Point `.env` at the new realm while keeping MOSIP backend service tokens on `mosip`:
+   ```ini
+   KEYCLOAK_REALM="register-id"
+   IDREPO_KEYCLOAK_REALM="mosip"
+   KEYCLOAK_REALM_IMPORT_FILE="register-id-realm-face.json"  # or register-id-realm.json without the face JAR
+   ```
+4. Apply changes (`docker compose up -d --build` — `mosip-keycloak-init` automatically imports `KEYCLOAK_REALM_IMPORT_FILE` if the realm does not exist yet):
+   ```bash
+   docker compose up -d --build
+   ```
+   *(If you regenerate the JSON for an existing realm, delete the realm in Keycloak first and re-run `docker compose up -d mosip-keycloak-init`.)*
+5. **Direct login URLs:**
+   - Citizen login: `http://register.localhost/api/login/start?return=/id`
+   - Desk / staff login (`officer` / `admin`): `http://register.localhost/api/desk/login/start`
+   - Keycloak Account Console: `http://iam.localhost/auth/realms/register-id/account`
+6. **Any other Keycloak 16.1.1 (e.g. Sandbox Kit):** Copy `dist/register-id-face-login.jar` into `standalone/deployments/`, then in the admin console choose **Add realm → Select file →** `dist/register-id-realm-face.json` **→ Create** (and keep `IDREPO_KEYCLOAK_REALM=mosip` on `register-id`).
+
+**Option 2 — Realm `mosip` (modify the existing `mosip` realm instead):**
+Set `FACE_LOGIN_REDEEM_SECRET` in `.env` and run:
 ```bash
 mkdir -p keycloak/face-login/target && cp dist/register-id-face-login.jar keycloak/face-login/target/
 uv run python scripts/keycloak_face_login.py
 ```
 
-**A new realm from JSON:** the generator's face mode writes the same flow as a file.
-```bash
-uv run python scripts/generate-keycloak-realm.py --mode face --generate-secrets --admin-username deskadmin
-```
-- Local stack: set `KEYCLOAK_REALM_IMPORT_FILE=register-id-realm-face.json` in `.env` and run `docker compose up -d`. The Keycloak init job imports it.
-- Any other Keycloak 16.1.1: copy `dist/register-id-face-login.jar` into `standalone/deployments/`, then in the admin console choose **Add realm → Select file →** `dist/register-id-realm-face.json` **→ Create**.
+### 8. Accessing a Remote VM with a Laptop Webcam (SSH Tunnel)
+Browsers only allow WebRTC webcam capture on HTTPS or `*.localhost` (`127.0.0.1`). When running the stack on a headless Linux VM (`<vm-ip>`), forward port `80` from your laptop over SSH:
 
-The file holds secrets and stays in `dist/`, which git ignores. It creates a new realm (default name `register-id`); it does not change an existing `mosip` realm.
+- **Linux / macOS laptop:**
+  ```bash
+  sudo ssh -N -L 80:127.0.0.1:80 <user>@<vm-ip>
+  ```
+- **Windows laptop (Administrator PowerShell):**
+  ```powershell
+  ssh -N -L 80:127.0.0.1:80 <user>@<vm-ip>
+  ```
+*(If `TRAEFIK_HTTP_PORT` on the VM is not `80`, replace `:80` on the right-hand side with `:8880` or your port.)*
+
+Then open `http://register.localhost` and `http://iam.localhost/auth` in your laptop's browser — webcam capture and `*.localhost` redirects work natively without `/etc/hosts` edits.
 
 ---
 
