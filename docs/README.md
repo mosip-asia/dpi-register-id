@@ -1,6 +1,6 @@
 # 📖 Documentation Directory (`docs/`)
 
-This directory contains technical architecture specifications, deployment procedures, and foundation tutorials for the **`register-id`** repository.
+This directory contains technical architecture specifications and deployment procedures for the **`register-id`** repository.
 
 ---
 
@@ -18,15 +18,3 @@ This directory contains technical architecture specifications, deployment proced
 | **[`working-tree.md`](working-tree.md)** | **Feature commits on `dev`:** Hash embedder, head-sweep verification, the citizen portal, browser face matching, the `face_template` key change, the registration QR, the ID card, confirmation mail, the lock on issued ID details, clearing a shared browser, and the pytest guards that keep one person's card and activity off another number. Face login is isolated on `dev-feat/face-login` and is not on `dev`. |
 | **[`../branding/README.md`](../branding/README.md)** | **Branding kit:** Official AIT color, type, and logo rules. The portal imports `tokens.css`. The specimen page is not a route. |
 | **[`../AGENTS.md`](../AGENTS.md)** | **Operational Invariants:** Coding guidelines, branching model (`dev` -> `stg` -> `main`), sensitive data guard rules, and release automation. |
-
----
-
-## 🎓 Template Tutorials (`docs/tutorial/`)
-
-The starter template includes foundational guides for the hybrid Python stack:
-
-| Tutorial | Description |
-|---|---|
-| **[`tutorial/fastapi-web.md`](tutorial/fastapi-web.md)** | Running FastAPI REST endpoints, Jinja2 template rendering, and `/health` checks. |
-| **[`tutorial/celery-processor.md`](tutorial/celery-processor.md)** | Distributed background task queue with Celery and Redis. |
-| **[`tutorial/django.md`](tutorial/django.md)** | Reusable Django modular apps, `django_manage.py` commands, and dev harness. |

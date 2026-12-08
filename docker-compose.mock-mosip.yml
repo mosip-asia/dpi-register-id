@@ -25,7 +25,7 @@ services:
   idrepo:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: docker/app/Dockerfile
       target: runner
     image: ${PROJECT_NAME}:dev
     container_name: ${PROJECT_NAME}-idrepo

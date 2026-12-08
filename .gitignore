@@ -214,7 +214,6 @@ __marimo__/
 .uv_cache
 
 data/*
-!data/example.csv
 models/*
 web/public/models/
 .env

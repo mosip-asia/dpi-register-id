@@ -94,7 +94,6 @@ COPY --from=builder --chown=appuser:appgroup /app/.venv /app/.venv
 COPY --from=builder --chown=appuser:appgroup /app/src /app/src
 # Local Compose bind-mounts this tree. The image CI pushes must not contain it.
 RUN rm -rf /app/src/mock
-COPY --from=builder --chown=appuser:appgroup /app/django_manage.py /app/django_manage.py
 COPY --from=builder --chown=appuser:appgroup /app/pyproject.toml /app/pyproject.toml
 COPY --from=web --chown=appuser:appgroup /app/web/dist /app/web/dist
 

@@ -80,7 +80,7 @@ This document defines the architectural patterns, operational invariants, and wo
 
 * **Automated Smoke Testing:**
   - Every deployment must execute [`scripts/smoke-test.sh`](scripts/smoke-test.sh) before declaring success.
-  - Verifies `/health` responds with `status: ok`, checks web UI routes, and validates Django system integrity. Never rely solely on container port reachability.
+  - Verifies `/health` responds with `status: ok`, checks `/ready`, web UI routes, and face-login entry points. Never rely solely on container port reachability.
 * **Persistent Host Baseline (`.deploy_success`):**
   - Remote deployment workflows record the deployed commit SHA in `.deploy_success` only *after* deployment and smoke tests succeed.
   - If deployment or smoke tests fail, the server immediately rolls back to the last verified commit in `.deploy_success`.

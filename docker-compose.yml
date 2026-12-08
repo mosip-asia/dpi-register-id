@@ -22,7 +22,7 @@ services:
   app:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: docker/app/Dockerfile
       target: runner
     image: ${PROJECT_NAME}:dev
     container_name: ${PROJECT_NAME}-app
@@ -31,7 +31,6 @@ services:
       PROJECT_NAME: ${PROJECT_NAME}
       ENVIRONMENT: ${ENVIRONMENT}
       BUILD_VERSION: ${BUILD_VERSION}
-      SOME_API_KEY: ${SOME_API_KEY}
       LOG_DIR: ${LOG_DIR}
       LOG_NAME: ${LOG_NAME}
       LOG_ROTATE_NAME: ${LOG_ROTATE_NAME}
@@ -71,9 +70,6 @@ services:
       KEYCLOAK_REALM: ${KEYCLOAK_REALM}
       KEYCLOAK_ADMIN_CLIENT_ID: ${KEYCLOAK_ADMIN_CLIENT_ID}
       KEYCLOAK_ADMIN_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET}
-      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY}
-      ALLOWED_HOSTS: ${ALLOWED_HOSTS}
-      DEBUG: ${DEBUG}
     volumes:
       - ./src/mock:/app/src/mock:ro
     ports:

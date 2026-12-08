@@ -19,8 +19,6 @@ try:
     from mock.cli import cli as mock_cli
 except ModuleNotFoundError:
     mock_cli = None
-from project.processor import cli as processor_cli
-from project.processor_celery import cli as processor_celery_cli
 from project.web import cli as web_cli
 from register_id import cli as register_id_cli
 
@@ -36,12 +34,6 @@ if mock_cli is not None:
         name="mock",
         help="MOSIP Substrate Mock Services (IDRepo, etc.).",
     )
-cli.add_typer(processor_cli, 
-              name="processor",
-              help="The processor module (demo/tutorial).")
-cli.add_typer(processor_celery_cli, 
-              name="processor_celery",
-              help="The processory module that will use celery as Queue (demo/tutorial)")
 cli.add_typer(web_cli, name="web", help="The cli for web module")
 
 @cli.command()
