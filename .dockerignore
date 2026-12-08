@@ -30,3 +30,5 @@ notebooks/
 web/node_modules/
 web/dist/
 web/public/models/
+dist/
+keycloak/face-login/target/
