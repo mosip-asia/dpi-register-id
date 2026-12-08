@@ -69,7 +69,7 @@ services:
     container_name: ${PROJECT_NAME}-keycloak
     # The image adds the admin user to a file on each start and exits when the file already has it,
     # so a plain restart fails. Clear the file first. The user itself is kept in the data volume.
-    entrypoint: ["/bin/sh", "-c", "rm -f /opt/jboss/keycloak/standalone/configuration/keycloak-add-user.json && exec /opt/jboss/tools/docker-entrypoint.sh -b 0.0.0.0"]
+    entrypoint: ["/bin/sh", "-c", "rm -f /opt/jboss/keycloak/standalone/configuration/keycloak-add-user.json /opt/jboss/keycloak/standalone/deployments/register-id-face-login.jar && if [ -f /opt/jboss/keycloak/dist/register-id-face-login.jar ]; then cp /opt/jboss/keycloak/dist/register-id-face-login.jar /opt/jboss/keycloak/standalone/deployments/register-id-face-login.jar; fi && exec /opt/jboss/tools/docker-entrypoint.sh -b 0.0.0.0"]
     environment:
       KEYCLOAK_USER: ${KEYCLOAK_ADMIN_USER}
       KEYCLOAK_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
@@ -83,6 +83,7 @@ services:
       # scripts/keycloak-face-login.sh copies the jar here. Keycloak 16 loads jars from
       # /opt/jboss/keycloak/providers. An empty directory starts Keycloak without the provider.
       - ./keycloak/providers:/opt/jboss/keycloak/providers:ro
+      - ./dist:/opt/jboss/keycloak/dist:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/auth/realms/master > /dev/null"]
       interval: 10s

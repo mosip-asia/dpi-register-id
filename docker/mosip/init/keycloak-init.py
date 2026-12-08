@@ -7,6 +7,8 @@ import base64
 import json
 import os
 import sys
+import time
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import requests
@@ -268,9 +270,58 @@ def _verify_token(base: str, realm: str, client_id: str, secret: str) -> None:
     print(f"  verified {client_id}: aud={claims.get('aud')} roles={claims.get('realm_access', {}).get('roles')}")
 
 
+def _wait_for_authenticator(
+    base: str, headers: dict[str, str], provider_id: str, timeout_seconds: int = 30
+) -> None:
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        r = requests.get(f"{base}/admin/serverinfo", headers=headers, timeout=10)
+        if r.status_code == 200:
+            provs = (
+                ((r.json().get("providers") or {}).get("authenticator") or {}).get("providers")
+                or {}
+            )
+            if provider_id in provs:
+                return
+        time.sleep(2)
+    raise SystemExit(
+        f"Authenticator '{provider_id}' was not registered on Keycloak within {timeout_seconds}s. "
+        "Ensure dist/register-id-face-login.jar is built and deployed."
+    )
+
+
+def _import_realm_file(base: str, headers: dict[str, str], import_file: str) -> None:
+    path = Path("/opt/mosip/dist") / import_file
+    if not path.is_file():
+        raise SystemExit(f"KEYCLOAK_REALM_IMPORT_FILE not found: {path}")
+    raw_text = path.read_text(encoding="utf-8")
+    payload = json.loads(raw_text)
+    target_realm = str(payload.get("realm") or "").strip()
+    if not target_realm:
+        raise SystemExit(f"Realm import file {path} has empty 'realm' field.")
+    check = requests.get(f"{base}/admin/realms/{target_realm}", headers=headers, timeout=10)
+    if check.status_code == 200:
+        print(f"realm {target_realm}: already exists (skipping import)")
+        return
+    if check.status_code != 404:
+        raise SystemExit(
+            f"check realm {target_realm} failed: HTTP {check.status_code} {check.text[:200]}"
+        )
+    if "register-id-face-login" in raw_text:
+        _wait_for_authenticator(base, headers, "register-id-face-login", 30)
+    res = requests.post(f"{base}/admin/realms", headers=headers, json=payload, timeout=20)
+    if res.status_code != 201:
+        raise SystemExit(
+            f"import realm {target_realm} from {import_file} failed: HTTP {res.status_code} {res.text[:200]}"
+        )
+    print(f"realm {target_realm}: imported from {import_file}")
+
+
 def main() -> None:
     base = _env("KEYCLOAK_INTERNAL_URL").rstrip("/")
     realm = _env("KEYCLOAK_REALM")
+    idrepo_realm = os.environ.get("IDREPO_KEYCLOAK_REALM", "").strip() or realm
+    import_file = os.environ.get("KEYCLOAK_REALM_IMPORT_FILE", "").strip()
     admin_user = _env("KEYCLOAK_ADMIN_USER")
     admin_pw = _env("KEYCLOAK_ADMIN_PASSWORD")
     idrepo_client_id = _env("IDREPO_CLIENT_ID")
@@ -284,44 +335,52 @@ def main() -> None:
 
     token = _admin_token(base, admin_user, admin_pw)
     headers = {"Authorization": f"Bearer {token}"}
-    _ensure_realm(base, realm, headers)
 
-    realm_url = f"{base}/admin/realms/{realm}"
-    for role_name in ("ID_REPOSITORY", "REGISTRATION_PROCESSOR", "GLOBAL_ADMIN", "officer", "admin"):
-        _ensure_realm_role(realm_url, headers, role_name)
+    _ensure_realm(base, idrepo_realm, headers)
+    idrepo_realm_url = f"{base}/admin/realms/{idrepo_realm}"
+    for role_name in ("ID_REPOSITORY", "REGISTRATION_PROCESSOR", "GLOBAL_ADMIN"):
+        _ensure_realm_role(idrepo_realm_url, headers, role_name)
 
-    idrepo_sa = _ensure_service_client(realm_url, headers, idrepo_client_id, idrepo_client_secret)
-    _ensure_audience_mapper(realm_url, headers, idrepo_sa)
-    _ensure_realm_roles_on_sa(realm_url, headers, idrepo_sa, ["ID_REPOSITORY", "REGISTRATION_PROCESSOR"])
+    idrepo_sa = _ensure_service_client(idrepo_realm_url, headers, idrepo_client_id, idrepo_client_secret)
+    _ensure_audience_mapper(idrepo_realm_url, headers, idrepo_sa)
+    _ensure_realm_roles_on_sa(idrepo_realm_url, headers, idrepo_sa, ["ID_REPOSITORY", "REGISTRATION_PROCESSOR"])
 
-    mosip_sa = _ensure_service_client(realm_url, headers, "mosip-idrepo-client", mosip_auth_secret)
-    _ensure_audience_mapper(realm_url, headers, mosip_sa)
-    _ensure_realm_roles_on_sa(realm_url, headers, mosip_sa, ["ID_REPOSITORY", "REGISTRATION_PROCESSOR"])
+    mosip_sa = _ensure_service_client(idrepo_realm_url, headers, "mosip-idrepo-client", mosip_auth_secret)
+    _ensure_audience_mapper(idrepo_realm_url, headers, mosip_sa)
+    _ensure_realm_roles_on_sa(idrepo_realm_url, headers, mosip_sa, ["ID_REPOSITORY", "REGISTRATION_PROCESSOR"])
 
-    admin_sa = _ensure_service_client(
-        realm_url, headers, admin_client_id, admin_client_secret, lifespan_seconds=None
-    )
-    _ensure_admin_sa_roles(realm_url, headers, admin_sa)
+    if import_file:
+        _import_realm_file(base, headers, import_file)
+    else:
+        _ensure_realm(base, realm, headers)
+        realm_url = f"{base}/admin/realms/{realm}"
+        for role_name in ("officer", "admin"):
+            _ensure_realm_role(realm_url, headers, role_name)
 
-    parsed = urlsplit(oidc_redirect)
-    origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else ""
-    redirects = list(
-        dict.fromkeys(
-            u
-            for u in (
-                oidc_redirect,
-                desk_redirect,
-                "http://register.localhost/api/login/callback",
-                "http://register.localhost/api/desk/login/callback",
-            )
-            if u
+        admin_sa = _ensure_service_client(
+            realm_url, headers, admin_client_id, admin_client_secret, lifespan_seconds=None
         )
-    )
-    origins = list(dict.fromkeys(u for u in (origin, "http://register.localhost") if u))
-    _ensure_public_pkce_client(realm_url, headers, oidc_client_id, redirects, origins)
+        _ensure_admin_sa_roles(realm_url, headers, admin_sa)
 
-    _verify_token(base, realm, idrepo_client_id, idrepo_client_secret)
-    _verify_token(base, realm, "mosip-idrepo-client", mosip_auth_secret)
+        parsed = urlsplit(oidc_redirect)
+        origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else ""
+        redirects = list(
+            dict.fromkeys(
+                u
+                for u in (
+                    oidc_redirect,
+                    desk_redirect,
+                    "http://register.localhost/api/login/callback",
+                    "http://register.localhost/api/desk/login/callback",
+                )
+                if u
+            )
+        )
+        origins = list(dict.fromkeys(u for u in (origin, "http://register.localhost") if u))
+        _ensure_public_pkce_client(realm_url, headers, oidc_client_id, redirects, origins)
+
+    _verify_token(base, idrepo_realm, idrepo_client_id, idrepo_client_secret)
+    _verify_token(base, idrepo_realm, "mosip-idrepo-client", mosip_auth_secret)
 
 
 if __name__ == "__main__":

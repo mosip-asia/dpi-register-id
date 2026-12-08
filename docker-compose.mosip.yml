@@ -41,7 +41,7 @@ services:
     # Same Keycloak as the Sandbox Kit: 16.1.1 on Java 11, served under /auth.
     image: quay.io/keycloak/keycloak:16.1.1
     container_name: ${PROJECT_NAME}-keycloak
-    entrypoint: ["/bin/sh", "-c", "rm -f /opt/jboss/keycloak/standalone/configuration/keycloak-add-user.json && exec /opt/jboss/tools/docker-entrypoint.sh -b 0.0.0.0"]
+    entrypoint: ["/bin/sh", "-c", "rm -f /opt/jboss/keycloak/standalone/configuration/keycloak-add-user.json /opt/jboss/keycloak/standalone/deployments/register-id-face-login.jar && if [ -f /opt/jboss/keycloak/dist/register-id-face-login.jar ]; then cp /opt/jboss/keycloak/dist/register-id-face-login.jar /opt/jboss/keycloak/standalone/deployments/register-id-face-login.jar; fi && exec /opt/jboss/tools/docker-entrypoint.sh -b 0.0.0.0"]
     environment:
       KEYCLOAK_USER: ${KEYCLOAK_ADMIN_USER}
       KEYCLOAK_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
@@ -51,6 +51,7 @@ services:
     volumes:
       - keycloak_data:/opt/jboss/keycloak/standalone/data
       - ./keycloak/providers:/opt/jboss/keycloak/providers:ro
+      - ./dist:/opt/jboss/keycloak/dist:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/auth/realms/master > /dev/null"]
       interval: 10s
