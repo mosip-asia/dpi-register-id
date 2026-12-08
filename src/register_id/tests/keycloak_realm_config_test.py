@@ -86,21 +86,20 @@ def test_build_face_realm_config():
         temporary_password=True,
     )
 
-    assert cfg["browserFlow"] == "browser"
+    assert cfg["browserFlow"] == "register id face"
     assert cfg["clientAuthenticationFlow"] == "clients"
 
     flow_aliases = [f["alias"] for f in cfg["authenticationFlows"]]
     assert "browser" in flow_aliases
     assert "clients" in flow_aliases
     assert "register id face" in flow_aliases
-
-    face_flow = next(f for f in cfg["authenticationFlows"] if f["alias"] == "register id face")
-    assert face_flow.get("id")
+    assert "register id face or password" in flow_aliases
 
     clients = {c["clientId"]: c for c in cfg["clients"]}
-    assert clients["register-id"]["authenticationFlowBindingOverrides"] == {
-        "browser": face_flow["id"]
-    }
+    assert "authenticationFlowBindingOverrides" not in clients["register-id"]
+
+    face_flow = next(f for f in cfg["authenticationFlows"] if f["alias"] == "register id face")
+    assert face_flow["topLevel"] is True
     assert face_flow["authenticationExecutions"] == [
         {
             "authenticator": "auth-username-form",
@@ -111,10 +110,33 @@ def test_build_face_realm_config():
             "autheticatorFlow": False,
         },
         {
+            "authenticatorFlow": True,
+            "requirement": "REQUIRED",
+            "priority": 20,
+            "flowAlias": "register id face or password",
+            "userSetupAllowed": False,
+            "autheticatorFlow": True,
+        },
+    ]
+
+    second_step = next(
+        f for f in cfg["authenticationFlows"] if f["alias"] == "register id face or password"
+    )
+    assert second_step["topLevel"] is False
+    assert second_step["authenticationExecutions"] == [
+        {
             "authenticator": "register-id-face-login",
             "authenticatorConfig": "register-id face login",
             "authenticatorFlow": False,
-            "requirement": "REQUIRED",
+            "requirement": "ALTERNATIVE",
+            "priority": 10,
+            "userSetupAllowed": False,
+            "autheticatorFlow": False,
+        },
+        {
+            "authenticator": "auth-password-form",
+            "authenticatorFlow": False,
+            "requirement": "ALTERNATIVE",
             "priority": 20,
             "userSetupAllowed": False,
             "autheticatorFlow": False,

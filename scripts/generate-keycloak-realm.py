@@ -25,7 +25,6 @@ import json
 import os
 import secrets
 import sys
-import uuid
 from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import urlsplit
@@ -33,6 +32,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BASE_FLOWS_PATH = ROOT / "keycloak" / "realm-base-flows.json"
 FACE_FLOW_ALIAS = "register id face"
+FACE_SECOND_STEP_ALIAS = "register id face or password"
 FACE_CONFIG_ALIAS = "register-id face login"
 FACE_AUTHENTICATOR_ID = "register-id-face-login"
 
@@ -171,12 +171,6 @@ def build_realm_config(
         ],
     }
 
-    face_flow_id = str(uuid.uuid4()) if mode == "face" else ""
-    if mode == "face":
-        oidc_client["authenticationFlowBindingOverrides"] = {
-            "browser": face_flow_id,
-        }
-
     admin_service_client: dict[str, Any] = {
         "clientId": admin_client_id,
         "enabled": True,
@@ -247,34 +241,60 @@ def build_realm_config(
         base_flows = json.loads(base_flows_path.read_text(encoding="utf-8"))
         flows = copy.deepcopy(base_flows.get("authenticationFlows", []))
         configs = copy.deepcopy(base_flows.get("authenticatorConfig", []))
-        flows.append(
-            {
-                "id": face_flow_id,
-                "alias": FACE_FLOW_ALIAS,
-                "description": "register-id: UIN (Username Form), then face check.",
-                "providerId": "basic-flow",
-                "topLevel": True,
-                "builtIn": False,
-                "authenticationExecutions": [
-                    {
-                        "authenticator": "auth-username-form",
-                        "authenticatorFlow": False,
-                        "requirement": "REQUIRED",
-                        "priority": 10,
-                        "userSetupAllowed": False,
-                        "autheticatorFlow": False,
-                    },
-                    {
-                        "authenticator": FACE_AUTHENTICATOR_ID,
-                        "authenticatorConfig": FACE_CONFIG_ALIAS,
-                        "authenticatorFlow": False,
-                        "requirement": "REQUIRED",
-                        "priority": 20,
-                        "userSetupAllowed": False,
-                        "autheticatorFlow": False,
-                    },
-                ],
-            }
+        flows.extend(
+            [
+                {
+                    "alias": FACE_SECOND_STEP_ALIAS,
+                    "description": "Face or password.",
+                    "providerId": "basic-flow",
+                    "topLevel": False,
+                    "builtIn": False,
+                    "authenticationExecutions": [
+                        {
+                            "authenticator": FACE_AUTHENTICATOR_ID,
+                            "authenticatorConfig": FACE_CONFIG_ALIAS,
+                            "authenticatorFlow": False,
+                            "requirement": "ALTERNATIVE",
+                            "priority": 10,
+                            "userSetupAllowed": False,
+                            "autheticatorFlow": False,
+                        },
+                        {
+                            "authenticator": "auth-password-form",
+                            "authenticatorFlow": False,
+                            "requirement": "ALTERNATIVE",
+                            "priority": 20,
+                            "userSetupAllowed": False,
+                            "autheticatorFlow": False,
+                        },
+                    ],
+                },
+                {
+                    "alias": FACE_FLOW_ALIAS,
+                    "description": "UIN, username or email; then face or password.",
+                    "providerId": "basic-flow",
+                    "topLevel": True,
+                    "builtIn": False,
+                    "authenticationExecutions": [
+                        {
+                            "authenticator": "auth-username-form",
+                            "authenticatorFlow": False,
+                            "requirement": "REQUIRED",
+                            "priority": 10,
+                            "userSetupAllowed": False,
+                            "autheticatorFlow": False,
+                        },
+                        {
+                            "authenticatorFlow": True,
+                            "requirement": "REQUIRED",
+                            "priority": 20,
+                            "flowAlias": FACE_SECOND_STEP_ALIAS,
+                            "userSetupAllowed": False,
+                            "autheticatorFlow": True,
+                        },
+                    ],
+                },
+            ]
         )
         configs.append(
             {
@@ -286,7 +306,7 @@ def build_realm_config(
                 },
             }
         )
-        payload["browserFlow"] = "browser"
+        payload["browserFlow"] = FACE_FLOW_ALIAS
         payload["registrationFlow"] = "registration"
         payload["directGrantFlow"] = "direct grant"
         payload["resetCredentialsFlow"] = "reset credentials"
