@@ -107,7 +107,7 @@ Helm has no defaults for application settings. An empty value fails `helm templa
 | `publicHost.domain` | Environment domain | Yes for the host annotation | No | `sandbox.example.net` | none |
 | `publicHost.host` | Full host. Overrides hostname and domain | No | No | `register.sandbox.example.net` | none |
 | `existingSecret` | Secret name that holds the keys below | Yes | Name only | `register-id` | none |
-| `COMPOSE_FILE` | Local Compose file list | Local only | No | `docker-compose.yml:docker-compose.mosip.yml` | local |
+| `COMPOSE_FILE` | Local Compose file list | Local only | No | `docker-compose.yml:docker-compose.mock-mosip.yml` | local |
 | `APP_HOSTNAME_DOMAIN` | Local Traefik host | Local only | No | `register.ait.ac.th` | local |
 | `SOME_API_KEY` | Passed into Compose. The process does not read it | Local only | No | unused | local |
 | `LOG_DIR`, `LOG_NAME`, `LOG_ROTATE_NAME` | File logs. The pod logs to stdout | Local only | No | `logs/` | local |
@@ -185,7 +185,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-`.env.example` sets `COMPOSE_FILE=docker-compose.yml:docker-compose.mosip.yml` and `IDREPO_INPROCESS_FALLBACK=true`.
+`.env.example` sets `COMPOSE_FILE=docker-compose.yml:docker-compose.mock-mosip.yml` and `IDREPO_INPROCESS_FALLBACK=true` for lightweight mock development. To run against the real MOSIP 1.2.0.1 containers locally instead, set `COMPOSE_FILE=docker-compose.yml:docker-compose.mosip.yml:docker-compose.mosip-init.yml`.
 
 | Local URL | What it is |
 |---|---|

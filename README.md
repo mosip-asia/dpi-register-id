@@ -70,23 +70,80 @@ uv sync
 ```
 *(VS Code Dev Containers are also supported via `.devcontainer/`)*.
 
-### 2. Run with Docker Compose (Full Stack)
+### 2. Run with Docker Compose
 
-Docker Compose is for local development. Staging and production are the Helm chart in [`helm/register-id`](helm/register-id). The Sandbox Kit owns ingress.
+Docker Compose is for local development. Staging and production use the Helm chart in [`helm/register-id`](helm/register-id). The Sandbox Kit owns ingress.
+
+#### Option A: Lightweight Mock MOSIP (Default, ~1.5 GB RAM)
+`.env.example` defaults to `COMPOSE_FILE=docker-compose.yml:docker-compose.mock-mosip.yml`.
 
 ```bash
-# Build local runner image and spin up complete stack
 docker compose up -d --build
 
 # Open Web Gateway:     http://localhost:8000
-# Open IDRepo Service:  http://localhost:8081
+# Open Mock IDRepo:     http://localhost:8081
 # Open Keycloak Admin:  http://localhost:8080 (admin / admin)
 # PostgreSQL Database:  localhost:5432
 ```
 
-### 3. Run Locally with uv (Hybrid Mode)
+#### Option B: Real MOSIP 1.2.0.1 Stack (~6 GB RAM)
+Runs real MOSIP `idrepo`, `idgenerator`, `masterdata`, `keymanager`, `biosdk-service`, SeaweedFS S3 `objectstore`, `config-files`, PostgreSQL, and Keycloak. First boot runs one-shot `docker-compose.mosip-init.yml` jobs automatically (safe and idempotent on restarts):
+
+```ini
+# Set in .env:
+COMPOSE_FILE=docker-compose.yml:docker-compose.mosip.yml:docker-compose.mosip-init.yml
+```
+
 ```bash
-# 1. Start background datastores (Redis, Postgres, Keycloak)
+docker compose up -d --build
+```
+
+#### Option C: Real MOSIP + Local Traefik (`*.localhost` URLs)
+Add `docker-compose.mosip-traefik.yml` to route every service under `*.localhost` on `TRAEFIK_HTTP_PORT` (default `80`) with zero external network setup:
+
+```ini
+# Set in .env:
+COMPOSE_FILE=docker-compose.yml:docker-compose.mosip.yml:docker-compose.mosip-init.yml:docker-compose.mosip-traefik.yml
+```
+
+| Service | `*.localhost` URL (Traefik) | Direct Port |
+|---|---|---|
+| `register-id` Web Gateway | `http://register.localhost` | `http://localhost:8000` |
+| Keycloak IAM | `http://iam.localhost/auth` | `http://localhost:8080/auth` |
+| MOSIP IDRepo | `http://idrepo.localhost/idrepository/v1/identity/actuator/health` | `http://localhost:8081` |
+| MOSIP ID Generator | `http://idgenerator.localhost/v1/idgenerator/actuator/health` | — |
+| MOSIP BioSDK Server | `http://biosdk.localhost/biosdk-service/actuator/health` | — |
+| MOSIP Masterdata | `http://masterdata.localhost/v1/masterdata/actuator/health` | — |
+| MOSIP Keymanager | `http://keymanager.localhost/v1/keymanager/actuator/health` | — |
+| SeaweedFS S3 Store | `http://s3.localhost` | — |
+| MOSIP Config Files | `http://config.localhost` | — |
+
+### 3. Windows Setup (Docker Desktop + PowerShell)
+
+1. **Git line endings (required by `scripts/check-data-guard.sh`):**
+   ```powershell
+   git config core.autocrlf input
+   ```
+2. **Docker Desktop resources:** Allocate at least **6–8 GB RAM** in Docker Desktop settings for the real MOSIP stack (or ~1.5 GB for the default mock stack).
+3. **Environment setup:**
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+   `.env.example` sets `COMPOSE_PATH_SEPARATOR=:` so colon-separated `COMPOSE_FILE` values work identically in PowerShell and Git Bash.
+4. **Start the stack:**
+   ```powershell
+   docker compose up -d --build
+   ```
+5. **Run live MOSIP functional tests (PowerShell):**
+   ```powershell
+   $env:MOSIP_STACK_URL="http://localhost:8000"
+   uv run pytest tests/mosip_stack_test.py -v
+   ```
+6. **Browser access:** Chrome, Edge, and Firefox resolve `*.localhost` (such as `http://register.localhost`) to `127.0.0.1` and treat it as a secure context for WebRTC webcam capture. If you run bash scripts in `scripts/`, use **Git Bash** (not WSL `/mnt/...` or Windows `cmd.exe`).
+
+### 4. Run Locally with uv (Hybrid Mode)
+```bash
+# 1. Start background datastores
 docker compose up -d redis postgres keycloak
 
 # 2. Run Web Server locally
@@ -96,9 +153,14 @@ uv run register-id web
 uv run register-id celery worker
 ```
 
-### 4. Run Pre-Push Checks
+### 5. Run Pre-Push Checks
 ```bash
 bash scripts/check.sh
+```
+
+### 6. Run Live MOSIP Stack Functional Tests
+```bash
+MOSIP_STACK_URL=http://localhost:8000 uv run pytest tests/mosip_stack_test.py -v
 ```
 
 ---
@@ -163,10 +225,16 @@ Technical details, architecture specifications, and implementation schedules are
 ├── .env.example                 # Single environment configuration template
 ├── AGENTS.md                    # Operational guidelines for AI agents
 ├── django_manage.py             # Django entrypoint script
+├── docker/
+│   └── mosip/                   # Build stages, config server, and idempotent init scripts for real MOSIP 1.2.0.1
 ├── docker-compose.yml           # Base compose stack (App + Redis)
-├── docker-compose.mosip.yml     # MOSIP local overlay (IDRepo REST Service + PostgreSQL + Keycloak IAM)
+├── docker-compose.mock-mosip.yml # Lightweight mock MOSIP overlay (Mock IDRepo + PostgreSQL + Keycloak IAM)
+├── docker-compose.mosip.yml     # Real MOSIP 1.2.0.1 overlay (IDRepo, IDGenerator, Masterdata, Keymanager, BioSDK, S3, Config, Postgres, Keycloak)
+├── docker-compose.mosip-init.yml # One-shot bootstrap jobs for Real MOSIP (DB init, Keycloak init, Keymanager keys)
+├── docker-compose.mosip-traefik.yml # Local Traefik (*.localhost) overlay for Real MOSIP
 ├── helm/register-id/            # Staging and production Helm chart (Kit owns ingress)
-├── docker-compose.traefik.yml   # Optional local Traefik overlay
+├── docker-compose.traefik.yml   # Optional HTTPS Traefik overlay
+├── tests/                       # Opt-in live stack functional tests (mosip_stack_test.py)
 ├── Dockerfile                   # Multi-stage production container build
 ├── pyproject.toml               # Project dependencies and packaging (register-id)
 └── README.md

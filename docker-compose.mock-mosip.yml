@@ -1,0 +1,101 @@
+# Lightweight Mock MOSIP Substrate Overlay (Mock IDRepo + PostgreSQL + Keycloak IAM)
+# Enable by setting in your .env file:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.mock-mosip.yml
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: ${PROJECT_NAME}-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "${POSTGRES_PORT}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init-idrepo.sql:/docker-entrypoint-initdb.d/init-idrepo.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  idrepo:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runner
+    image: ${PROJECT_NAME}:dev
+    container_name: ${PROJECT_NAME}-idrepo
+    command: ["/app/.venv/bin/python3", "-m", "mock.idrepo"]
+    volumes:
+      - ./src/mock:/app/src/mock:ro
+    environment:
+      PYTHONPATH: "/app/src"
+      POSTGRES_HOST: "postgres"
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      HOST: "0.0.0.0"
+      PORT: 8080
+    ports:
+      - "${MOSIP_IDREPO_PORT}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "/app/.venv/bin/python3 -c 'import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8080/health\")' || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  keycloak:
+    # Same Keycloak as the Sandbox Kit: 16.1.1 on Java 11, served under /auth.
+    image: quay.io/keycloak/keycloak:16.1.1
+    container_name: ${PROJECT_NAME}-keycloak
+    # The image adds the admin user to a file on each start and exits when the file already has it,
+    # so a plain restart fails. Clear the file first. The user itself is kept in the data volume.
+    entrypoint: ["/bin/sh", "-c", "rm -f /opt/jboss/keycloak/standalone/configuration/keycloak-add-user.json && exec /opt/jboss/tools/docker-entrypoint.sh -b 0.0.0.0"]
+    environment:
+      KEYCLOAK_USER: ${KEYCLOAK_ADMIN_USER}
+      KEYCLOAK_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      # Embedded H2 in keycloak_data. Without this the image sees the postgres service on the
+      # network, picks Postgres, and stops because DB_ADDR is not set.
+      DB_VENDOR: h2
+    ports:
+      - "${KEYCLOAK_PORT}:8080"
+    volumes:
+      - keycloak_data:/opt/jboss/keycloak/standalone/data
+      # scripts/keycloak-face-login.sh copies the jar here. Keycloak 16 loads jars from
+      # /opt/jboss/keycloak/providers. An empty directory starts Keycloak without the provider.
+      - ./keycloak/providers:/opt/jboss/keycloak/providers:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/auth/realms/master > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+
+  app:
+    environment:
+      MOSIP_IDREPO_BASE_URL: "http://idrepo:8080"
+      MOSIP_IDGENERATOR_BASE_URL: "http://idrepo:8080"
+      KEYCLOAK_URL: "http://keycloak:8080/auth"
+      # Browser host. Keycloak 16.1.1 serves under /auth, as on the Kit.
+      KEYCLOAK_PUBLIC_URL: "http://localhost:${KEYCLOAK_PORT}/auth"
+      KEYCLOAK_INTERNAL_URL: "http://keycloak:8080/auth"
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+    depends_on:
+      idrepo:
+        condition: service_started
+      keycloak:
+        condition: service_started
+
+volumes:
+  postgres_data:
+  keycloak_data:
