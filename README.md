@@ -9,8 +9,6 @@
 [![Deployment](https://github.com/mosip-asia/dpi-register-id/actions/workflows/cd.yml/badge.svg)](https://github.com/mosip-asia/dpi-register-id/actions/workflows/cd.yml)
 [![Python Version](https://img.shields.io/badge/python-3.13%2B-3776AB.svg?style=flat&logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.136%2B-009688.svg?style=flat&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![Django](https://img.shields.io/badge/Django-6.0-092E20.svg?style=flat&logo=django&logoColor=white)](https://www.djangoproject.com/)
-[![Celery](https://img.shields.io/badge/Celery-5.6-37814A.svg?style=flat&logo=celery&logoColor=white)](https://docs.celeryq.dev/)
 [![Package Manager: uv](https://img.shields.io/badge/package%20manager-uv-DE5FE9.svg?style=flat&logo=astral&logoColor=white)](https://github.com/astral-sh/uv)
 [![Container: GHCR](https://img.shields.io/badge/registry-GHCR-2496ED.svg?style=flat&logo=docker&logoColor=white)](https://github.com/mosip-asia/dpi-register-id/pkgs/container/dpi-register-id)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat)](LICENSE)
@@ -32,7 +30,7 @@ Upstream MOSIP traditionally requires citizens to enroll in person at physical r
 ```mermaid
 flowchart TD
     Citizen["👤 Citizen / Student<br/>(Standard Webcam & Browser)"] -->|"1. Live Webcam Capture"| Viewfinder["Browser Viewfinder (HTML5)<br/>Blink Liveness PAD (ISO 30107-3)"]
-    Viewfinder -->|"2. Validated JPEG Frame"| Gateway["register-id Backend<br/>(FastAPI / Django)"]
+    Viewfinder -->|"2. Validated JPEG Frame"| Gateway["register-id Backend<br/>(FastAPI)"]
     Gateway -->|"3. CBEFF only if face-api passes policy"| CBEFF["ISO 19794-5 (FAC) Serializer<br/>inside ISO 19785-3 CBEFF XML"]
     Gateway -->|"4. POST /idrepository/v1/identity"| IDRepo["MOSIP IDRepo (Allocates UIN)"]
     Gateway -->|"5. Separate credential call"| Keycloak["Keycloak IAM (mosip realm)"]
@@ -140,9 +138,6 @@ docker compose up -d redis postgres keycloak
 
 # 2. Run Web Server locally
 uv run register-id web
-
-# 3. (Optional) Run Background Celery Worker
-uv run register-id celery worker
 ```
 
 ### 5. Run Pre-Push Checks
@@ -161,7 +156,7 @@ MOSIP_STACK_URL=http://localhost:8000 uv run pytest tests/mosip_stack_test.py -v
 
 | Script | Purpose | Usage |
 |---|---|---|
-| **[`check.sh`](scripts/check.sh)** | Pre-push verification (data guard, tests, Django check) | `bash scripts/check.sh` |
+| **[`check.sh`](scripts/check.sh)** | Pre-push verification (data guard and tests) | `bash scripts/check.sh` |
 | **[`release.sh`](scripts/release.sh)** | Cut release tag, push to origin, build GHCR image | `bash scripts/release.sh v0.1.0` |
 | **[`release.sh pr`](scripts/release.sh)** | Open promotion PR to `stg` or `main` | `bash scripts/release.sh pr stg` / `pr main` |
 | **[`deploy.sh`](scripts/deploy.sh)** | Deploy stack (Docker Compose or local `uv`) with smoke tests | `bash scripts/deploy.sh dev` |
@@ -183,11 +178,6 @@ Technical details, architecture specifications, and implementation schedules are
 - **[CI/CD notes](docs/deployment.md)**: Release tagging, the local Traefik overlay, and the legacy SSH/NetBird host deploy. Staging and production follow the deployment manual.
 - **[AI Agent Invariants (`AGENTS.md`)](AGENTS.md)**: Operational invariants and architectural guidelines for AI coding assistants.
 
-### 🎓 Starter Foundation Tutorials (`docs/tutorial/`)
-- **[FastAPI & Web Service](docs/tutorial/fastapi-web.md)**: REST endpoints, Jinja2 templates, `/health` check, and routing.
-- **[Celery & Background Tasks](docs/tutorial/celery-processor.md)**: Asynchronous task queuing, Redis configuration, and process supervision.
-- **[Django Modular Apps](docs/tutorial/django.md)**: Reusable app architecture, `django_manage.py`, migrations, and settings.
-
 ---
 
 ## 📁 Project Structure
@@ -196,28 +186,20 @@ Technical details, architecture specifications, and implementation schedules are
 .
 ├── .devcontainer/               # VS Code Dev Container configuration
 ├── .github/                     # GitHub Actions CI/CD workflows and composite actions
-├── data/                        # Local data directory (ignored by git)
 ├── docs/                        # Architecture, roadmap & deployment documentation
 │   ├── objectives-and-milestones.md # Core specification & 8-week delivery plan
 │   ├── deployment-manual.md     # Kit deploy: MOSIP, Keycloak, Helm values, and checks
-│   ├── deployment.md            # Release notes and the legacy SSH/NetBird host deploy
-│   └── tutorial/                # Foundation tutorials (FastAPI, Celery, Django)
-├── logs/                        # Application logs (ignored by git)
-├── models/                      # Model checkpoints and weights (ignored by git)
-├── notebooks/                   # Jupyter notebooks (0-starter.ipynb)
+│   └── deployment.md            # Release notes and the legacy SSH/NetBird host deploy
 ├── scripts/                     # Automation, release, and deployment scripts
 ├── src/
-│   ├── register_id/             # Citizen Registration Gateway (Liveness, Matcher, CBEFF, IDRepo REST Client, Mock IDRepo Service)
-│   ├── project/                 # Core application package
-│   │   ├── web/                 # FastAPI routes, templates, WebRTC viewfinder
-│   │   ├── processor/           # Processor module (demo/tutorial)
-│   │   └── processor_celery/    # Async background task processors (demo/tutorial)
-│   ├── django_core/             # Django dev harness and routing
-│   └── django_module/           # Reusable Django module example
+│   ├── mock/                    # Local mock MOSIP services (used by docker-compose.mock-mosip.yml; stripped from production runner image)
+│   ├── project/                 # FastAPI web gateway package (web/, CLI, environment)
+│   └── register_id/             # Citizen Registration Gateway (Liveness, Matcher, CBEFF, IDRepo REST Client, Application & Auth Stores)
+├── web/                         # React/Vite citizen portal frontend
 ├── .env.example                 # Single environment configuration template
 ├── AGENTS.md                    # Operational guidelines for AI agents
-├── django_manage.py             # Django entrypoint script
 ├── docker/
+│   ├── app/                     # App container build (Dockerfile)
 │   └── mosip/                   # Build stages, config server, and idempotent init scripts for real MOSIP 1.2.0.1
 ├── docker-compose.yml           # Base compose stack (App + Redis)
 ├── docker-compose.mock-mosip.yml # Lightweight mock MOSIP overlay (Mock IDRepo + PostgreSQL + Keycloak IAM)
@@ -226,7 +208,6 @@ Technical details, architecture specifications, and implementation schedules are
 ├── helm/register-id/            # Staging and production Helm chart (Kit owns ingress)
 ├── docker-compose.traefik.yml   # Optional HTTPS Traefik overlay
 ├── tests/                       # Opt-in live stack functional tests (mosip_stack_test.py)
-├── Dockerfile                   # Multi-stage production container build
 ├── pyproject.toml               # Project dependencies and packaging (register-id)
 └── README.md
 ```

@@ -109,7 +109,6 @@ Helm has no defaults for application settings. An empty value fails `helm templa
 | `existingSecret` | Secret name that holds the keys below | Yes | Name only | `register-id` | none |
 | `COMPOSE_FILE` | Local Compose file list | Local only | No | `docker-compose.yml:docker-compose.mock-mosip.yml` | local |
 | `APP_HOSTNAME_DOMAIN` | Local Traefik host | Local only | No | `register.ait.ac.th` | local |
-| `SOME_API_KEY` | Passed into Compose. The process does not read it | Local only | No | unused | local |
 | `LOG_DIR`, `LOG_NAME`, `LOG_ROTATE_NAME` | File logs. The pod logs to stdout | Local only | No | `logs/` | local |
 | `REDIS_PORT`, `REDIS_PASSWORD` | Host Redis for Compose. The pod uses `REDIS_URL` | Local only | `REDIS_PASSWORD` is a secret | `6379` | local |
 | `MOSIP_IDREPO_PORT` | Host port of the local mock IDRepo | Local only | No | `8081` | local |
