@@ -65,10 +65,10 @@ Application maps directly to `http://localhost:8000`.
 ### Optional local Traefik overlay
 On a local Compose stack only:
 ```ini
-COMPOSE_FILE=docker-compose.yml:docker-compose.traefik.yml
-APP_HOSTNAME_DOMAIN=api-stg.ait.ac.th
+COMPOSE_FILE=docker-compose.yml:docker-compose.mosip.yml:docker-compose.mosip-init.yml:docker-compose.traefik.yml
+TRAEFIK_HTTP_PORT=80
 ```
-Docker Compose layers [`docker-compose.traefik.yml`](../docker-compose.traefik.yml), connects the container to the external `traefik_public` network, and registers routing and SSL with Traefik. Staging and production do not use this overlay.
+Docker Compose layers [`docker-compose.traefik.yml`](../docker-compose.traefik.yml) last, runs a local `traefik:v3.7` reverse proxy on `TRAEFIK_HTTP_PORT`, and routes `*.localhost` hostnames (`register.localhost`, `iam.localhost`, `idrepo.localhost`, etc.) over the Compose network. Staging and production do not use this overlay.
 
 ---
 

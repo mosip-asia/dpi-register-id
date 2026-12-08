@@ -52,12 +52,12 @@ This document defines the architectural patterns, operational invariants, and wo
   - Services use explicit `environment:` mappings in `docker-compose.yml` instead of `env_file:` to clearly define container contracts and isolate container networking (e.g. `redis://:${REDIS_PASSWORD}@redis:6379/0`) from host `localhost`.
 * **Traefik Reverse Proxy Overlay:**
   - In local development, the app maps ports directly to `http://localhost:8000` (`COMPOSE_FILE=docker-compose.yml`).
-  - For an optional local Traefik overlay, set in `.env`:
+  - For an optional local Traefik (`*.localhost`) overlay, append `docker-compose.traefik.yml` last in `.env`:
     ```ini
-    COMPOSE_FILE=docker-compose.yml:docker-compose.traefik.yml
-    APP_HOSTNAME_DOMAIN=api-stg.ait.ac.th
+    COMPOSE_FILE=docker-compose.yml:docker-compose.mosip.yml:docker-compose.mosip-init.yml:docker-compose.traefik.yml
+    TRAEFIK_HTTP_PORT=80
     ```
-  - [`docker-compose.traefik.yml`](docker-compose.traefik.yml) joins the external `traefik_public` network and dynamically registers ingress routing and SSL certificates with Let's Encrypt.
+  - [`docker-compose.traefik.yml`](docker-compose.traefik.yml) runs a bundled `traefik:v3.7` container on `TRAEFIK_HTTP_PORT` and routes `register.localhost` and MOSIP/Keycloak `*.localhost` hostnames over the stack network.
 
 ---
 

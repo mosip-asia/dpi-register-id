@@ -85,11 +85,11 @@ docker compose up -d --build
 ```
 
 #### Option B: Real MOSIP 1.2.0.1 Stack (~6 GB RAM)
-Runs real MOSIP `idrepo`, `idgenerator`, `masterdata`, `keymanager`, `biosdk-service`, SeaweedFS S3 `objectstore`, `config-files`, PostgreSQL, Keycloak, and bundled Traefik (`*.localhost` on `TRAEFIK_HTTP_PORT`, default `80`). First boot runs one-shot `docker-compose.mosip-init.yml` jobs automatically (safe and idempotent on restarts):
+Runs real MOSIP `idrepo`, `idgenerator`, `masterdata`, `keymanager`, `biosdk-service`, SeaweedFS S3 `objectstore`, `config-files`, PostgreSQL, and Keycloak. Adding `:docker-compose.traefik.yml` at the end of `COMPOSE_FILE` enables bundled Traefik (`*.localhost` URLs on `TRAEFIK_HTTP_PORT`, default `80`); omitting it exposes direct localhost ports without binding `TRAEFIK_HTTP_PORT`. First boot runs one-shot `docker-compose.mosip-init.yml` jobs automatically (safe and idempotent on restarts):
 
 ```ini
 # Set in .env:
-COMPOSE_FILE=docker-compose.yml:docker-compose.mosip.yml:docker-compose.mosip-init.yml
+COMPOSE_FILE=docker-compose.yml:docker-compose.mosip.yml:docker-compose.mosip-init.yml:docker-compose.traefik.yml
 ```
 
 ```bash
@@ -203,10 +203,10 @@ Technical details, architecture specifications, and implementation schedules are
 │   └── mosip/                   # Build stages, config server, and idempotent init scripts for real MOSIP 1.2.0.1
 ├── docker-compose.yml           # Base compose stack (App + Redis)
 ├── docker-compose.mock-mosip.yml # Lightweight mock MOSIP overlay (Mock IDRepo + PostgreSQL + Keycloak IAM)
-├── docker-compose.mosip.yml     # Real MOSIP 1.2.0.1 overlay (IDRepo, IDGenerator, Masterdata, Keymanager, BioSDK, S3, Config, Postgres, Keycloak, Traefik)
+├── docker-compose.mosip.yml     # Real MOSIP 1.2.0.1 overlay (IDRepo, IDGenerator, Masterdata, Keymanager, BioSDK, S3, Config, Postgres, Keycloak)
 ├── docker-compose.mosip-init.yml # One-shot bootstrap jobs for Real MOSIP (DB init, Keycloak init, Keymanager keys)
 ├── helm/register-id/            # Staging and production Helm chart (Kit owns ingress)
-├── docker-compose.traefik.yml   # Optional HTTPS Traefik overlay
+├── docker-compose.traefik.yml   # Optional local Traefik (*.localhost) reverse proxy overlay
 ├── tests/                       # Opt-in live stack functional tests (mosip_stack_test.py)
 ├── pyproject.toml               # Project dependencies and packaging (register-id)
 └── README.md
