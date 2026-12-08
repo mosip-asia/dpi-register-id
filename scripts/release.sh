@@ -10,7 +10,8 @@
 # Usage:
 #   bash scripts/release.sh vX.Y.Z
 #       Runs pre-flight checks, tags origin/dev as vX.Y.Z, pushes tag, triggers
-#       CI (test -> build & push Docker image to GHCR), and creates GitHub release.
+#       CI (test -> build & push register-id & keycloak-plugin images to GHCR,
+#       attach plugin .jar + .sha256 to GitHub release).
 #
 #   bash scripts/release.sh pr stg
 #       Creates a Pull Request from 'dev' into 'stg' to trigger Staging deployment.
@@ -182,7 +183,7 @@ release() {
 
   banner "${GREEN}🎉 Release ${version} created and tag pushed!${NC}"
   echo -e "CI/CD Actions: ${BLUE}${ACTIONS_URL}${NC}"
-  echo -e "Docker image build & push to GHCR has been triggered by tag ${version}."
+  echo -e "Docker image build (register-id + keycloak plugin) & GitHub Release assets triggered by tag ${version}."
   echo ""
   echo -e "${BOLD}Promotion & Deployment Steps:${NC}"
   echo -e "1. Deploy to Staging (stg):"

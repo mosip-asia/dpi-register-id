@@ -157,7 +157,8 @@ MOSIP_STACK_URL=http://localhost:8000 uv run pytest tests/mosip_stack_test.py -v
 | Script | Purpose | Usage |
 |---|---|---|
 | **[`check.sh`](scripts/check.sh)** | Pre-push verification (data guard and tests) | `bash scripts/check.sh` |
-| **[`release.sh`](scripts/release.sh)** | Cut release tag, push to origin, build GHCR image | `bash scripts/release.sh v0.1.0` |
+| **[`build-keycloak-plugin.sh`](scripts/build-keycloak-plugin.sh)** | Build Keycloak face-login JAR in Docker into `dist/` | `bash scripts/build-keycloak-plugin.sh` |
+| **[`release.sh`](scripts/release.sh)** | Cut release tag, push to origin, build GHCR images & plugin release assets | `bash scripts/release.sh v0.1.0` |
 | **[`release.sh pr`](scripts/release.sh)** | Open promotion PR to `stg` or `main` | `bash scripts/release.sh pr stg` / `pr main` |
 | **[`deploy.sh`](scripts/deploy.sh)** | Deploy stack (Docker Compose or local `uv`) with smoke tests | `bash scripts/deploy.sh dev` |
 | **[`smoke-test.sh`](scripts/smoke-test.sh)** | End-to-end post-deployment health & route checks | `bash scripts/smoke-test.sh http://localhost:8000` |
@@ -186,10 +187,13 @@ Technical details, architecture specifications, and implementation schedules are
 .
 ├── .devcontainer/               # VS Code Dev Container configuration
 ├── .github/                     # GitHub Actions CI/CD workflows and composite actions
+├── branding/                    # Official AIT colors, typography, and logos
+├── db/                          # Local PostgreSQL initialization SQL scripts
 ├── docs/                        # Architecture, roadmap & deployment documentation
 │   ├── objectives-and-milestones.md # Core specification & 8-week delivery plan
 │   ├── deployment-manual.md     # Kit deploy: MOSIP, Keycloak, Helm values, and checks
 │   └── deployment.md            # Release notes and the legacy SSH/NetBird host deploy
+├── keycloak/                    # Keycloak face-login SPI Java/Maven source (face-login/)
 ├── scripts/                     # Automation, release, and deployment scripts
 ├── src/
 │   ├── mock/                    # Local mock MOSIP services (used by docker-compose.mock-mosip.yml; stripped from production runner image)
@@ -200,6 +204,7 @@ Technical details, architecture specifications, and implementation schedules are
 ├── AGENTS.md                    # Operational guidelines for AI agents
 ├── docker/
 │   ├── app/                     # App container build (Dockerfile)
+│   ├── keycloak/                # Docker build for Keycloak face-login plugin JAR (Dockerfile)
 │   └── mosip/                   # Build stages, config server, and idempotent init scripts for real MOSIP 1.2.0.1
 ├── docker-compose.yml           # Base compose stack (App + Redis)
 ├── docker-compose.mock-mosip.yml # Lightweight mock MOSIP overlay (Mock IDRepo + PostgreSQL + Keycloak IAM)
