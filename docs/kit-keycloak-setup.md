@@ -39,7 +39,7 @@ Why not by hand:
 - **App settings.** The deploy writes them again each time, so a change by hand is gone at the next deploy.
 - **Realm and clients.** The deploy marks what it makes. It refuses a realm or client with the same name that it did not make, and stops with `keycloak_realm_exists_and_is_not_ours` or `keycloak_client_exists_and_is_not_ours`.
 
-### Phi Jo's realm JSON and auto-import are not used on the Kit
+### The realm JSON and auto-import are not used on the Kit
 
 - `scripts/generate-keycloak-realm.py` (PR #18) writes a whole new realm as a JSON file: realm, clients, flow and first admin. Keycloak imports such a file only as a **new** realm. On the Kit, step 2 has already made the realm, and Keycloak 16's partial import cannot add a login flow to an existing realm. The JSON's secrets would also not match the app's.
 - The auto-import (PR #19) is in `docker-compose.mosip-init.yml`, which is local Docker Compose only.
@@ -156,10 +156,10 @@ This changes the login of realm `register-id` only. MOSIP's realm `mosip` does n
 
 ## Step 5. First admin
 
-1. **Khin** enrols with her face at `https://register.sandboxkit.sandbox-a.dpi.ait.ac.th` and sends her UIN to the Keycloak admin. Enrolment makes her login user in realm `register-id`: the username is the UIN, with no password.
+1. **The first admin** enrols with their face at `https://register.sandboxkit.sandbox-a.dpi.ait.ac.th` and sends their UIN to the Keycloak admin. Enrolment makes their login user in realm `register-id`: the username is the UIN, with no password.
 2. **Keycloak admin**: realm **register-id** → **Users** → search the UIN → select the user → tab **Role Mappings** → **Available Roles**: `admin` → **Add selected**.
 
-After this, Khin logs in on register-id's **Staff** page with her UIN and face, and gives `officer` and `admin` to others on the Admin page. Nobody needs the Keycloak console for roles again.
+After this, the first admin logs in on register-id's **Staff** page with their UIN and face, and gives `officer` and `admin` to others on the Admin page. Nobody needs the Keycloak console for roles again.
 
 ## Step 6. Check
 
@@ -178,16 +178,3 @@ People who enrolled on the Kit before v0.1.0 have their login user in realm `mos
 | "Face login is not available right now" | Keycloak cannot reach register-id. Check the App internal URL in 4.6 (`http://register-id.register-id`) and that step 2 ended green. |
 | "The face did not match this ID" every time, even for the right person | The redeem secret in 4.6 does not match the Secret. Read it again with the command in step 4 and paste it. |
 | The deploy stops with `..._exists_and_is_not_ours` | Someone made the realm or a client by hand. Delete that object, or rename it, and deploy again. |
-
-## Later: update register-id without asking Mehul each time
-
-The Kit runs a deploy only when a person with Write access to `mosip-asia/sandbox-kit` starts it. It refuses bots and other repositories' automation on purpose.
-
-| Kind of change | How it reaches the Kit | Who |
-|---|---|---|
-| App code only (most changes) | Release `vX.Y.Z` → step 2 with `image_digest` = the new `sha256:…` | Khin, once she has Write access. No PR. |
-| New public path, new chart value or secret | A Kit PR like `sandbox-kit-face-login.patch` | Khin writes it; Mehul reviews and merges. |
-| New plug-in version | One-time Kit change: Keycloak loads the jar from the release by version + SHA-256. Then a one-line PR. | Khin writes it; Mehul merges. |
-| The login flow (step 4) | One-time Kit change: the deploy also makes the flow. Then no console steps. | Khin writes it; Mehul merges. |
-
-AWS, S3 and the object store belong to the Kit: its workflows sign in to AWS and keep their records there. register-id needs nothing from them. register-id gives the Kit the image digest, the jar on the release, and the chart in `helm/register-id`.
