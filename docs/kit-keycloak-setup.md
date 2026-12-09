@@ -24,7 +24,7 @@ Do them in this order:
 
 1. Update the deploy script first. Without it, the deploy still uses realm `mosip`.
 2. Then deploy. This makes realm `register-id` and the face secret.
-3. Then install the jar. If you install it earlier, a Keycloak restart during the deploy removes it.
+3. Then install the jar. Any Keycloak restart removes a copied jar, so install it when the deploy and any downtime are over.
 4. Then make the login flow. It needs the realm and the secret from step 2.
 
 ## What the deploy makes by itself (no manual work)
