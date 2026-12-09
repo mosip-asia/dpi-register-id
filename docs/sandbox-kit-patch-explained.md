@@ -74,7 +74,7 @@ Without the patch, v0.1.0 does not start (its secret is missing), and login woul
 ```
 
 - **What:** `SECRET_KEYS` lists the secrets the script stores for the app. `FACE_LOGIN_REDEEM_SECRET` is added.
-- **Why:** in face login, Keycloak asks register-id "does this face match this UIN?". register-id answers only if Keycloak sends this secret, so nobody else can ask. The v0.1.0 app does not start without it.
+- **Why:** Keycloak and register-id need this shared secret for face login. Without it, the v0.1.0 app doesn't start.
 
 ### 1.5 The app's Keycloak settings
 
@@ -96,8 +96,8 @@ Without the patch, v0.1.0 does not start (its secret is missing), and login woul
      result[key] = kept.get(key) or random_source.token_urlsafe(48)
 ```
 
-- **What:** for each secret in this list, the script keeps the value from the last deploy. Only if there is none, it makes a new random one.
-- **Why:** the face secret is also pasted into Keycloak once, by hand. If every deploy made a new one, Keycloak's copy would no longer match, and face login would stop working.
+- **What:** FACE_LOGIN_REDEEM_SECRET is added to the list of secrets the deploy reuses: it keeps the saved value, and makes a new one only on the first deploy.
+- **Why:** So the face secret stays the same password on every deploy. Keycloak has a copy of it, pasted in once by hand, and the two copies must always match. Without this change the secret could change on a redeploy, Keycloak's copy would no longer match, and face login would break.
 
 ### 1.7 `call()` can work in any realm (the main change)
 
@@ -156,14 +156,18 @@ Without the patch, v0.1.0 does not start (its secret is missing), and login woul
 ### 1.10 A new step: `ensure_realm()` creates the realm and roles
 
 ```diff
-+def ensure_realm(self, environment):
++def ensure_realm(self, environment, frontend_url):
 +    realm = self.call('GET', '', expected=(200, 404), realm=APP_REALM)
 +    if realm is None:
 +        self.call('POST', '', {'realm': APP_REALM, 'displayName': 'Register ID', 'enabled': True, 'sslRequired': 'external',
 +                               'registrationAllowed': False, 'loginWithEmailAllowed': True, 'duplicateEmailsAllowed': False,
-+                               'attributes': {LABEL_OWNER: environment}}, expected=(201,), realm='')
-+    elif (realm.get('attributes') or {}).get(LABEL_OWNER) != environment:
-+        raise Refused('keycloak_realm_exists_and_is_not_ours')
++                               'attributes': {LABEL_OWNER: environment, 'frontendUrl': frontend_url}}, expected=(201,), realm='')
++    else:
++        attributes = realm.get('attributes') or {}
++        if attributes.get(LABEL_OWNER) != environment:
++            raise Refused('keycloak_realm_exists_and_is_not_ours')
++        if attributes.get('frontendUrl') != frontend_url:
++            self.call('PUT', '', {'realm': APP_REALM, 'attributes': dict(attributes, frontendUrl=frontend_url)}, expected=(204,), realm=APP_REALM)
 +    for role in APP_ROLES:
 +        if self.call('GET', '/roles/' + role, expected=(200, 404), realm=APP_REALM) is None:
 +            self.call('POST', '/roles', {'name': role}, expected=(201,), realm=APP_REALM)
@@ -171,7 +175,7 @@ Without the patch, v0.1.0 does not start (its secret is missing), and login woul
 
 - **What:**
   - First deploy: creates realm `register-id`, with the Kit's mark.
-  - Later deploys: the realm exists, so nothing is created.
+  - Later deploys: the realm exists, so nothing is created. If its Frontend URL is missing or wrong, it is set, and every other attribute, the Kit's mark included, is kept.
   - Each deploy: adds the role `officer` or `admin` if it is missing.
 - **The realm's settings:**
 
@@ -183,6 +187,7 @@ Without the patch, v0.1.0 does not start (its secret is missing), and login woul
   | `loginWithEmailAllowed: True` | People may type their email instead of their UIN. |
   | `duplicateEmailsAllowed: False` | Two accounts cannot share one email. |
   | `attributes: {LABEL_OWNER: environment}` | The Kit's mark. |
+  | `attributes: {frontendUrl: 'https://iam.<domain>/auth'}` | Keycloak's public address. Keycloak writes it into its login pages and tokens, whatever address a request came in on. The Kit sets the same on realm `mosip`. Without it, Keycloak could build `http://` links when it is reached through a proxy, and browsers would block the login form. |
 
 - **Why:** the realm did not exist before. Now the deploy makes it, so nobody creates it by hand.
 
@@ -196,7 +201,7 @@ This step sets up the 3 clients on every deploy.
 -for name in CLIENTS:
 -    self.owned(name, environment)
 +self.check_owned(environment)
-+self.ensure_realm(environment)
++self.ensure_realm(environment, 'https://iam.%s/auth' % domain)
 ```
 
 - **Why:** run the safety check (1.9) before any change, then make sure the realm exists (1.10), because the next clients go in it.
@@ -374,12 +379,31 @@ The Kit lets the public reach only the addresses on this list. Everything else i
   - `login-actions/required-action`: Keycloak asks for an extra step, for example a new password.
 - **Why:** people now log in in `register-id`. The `mosip` login pages are no longer needed by the public, so they are closed.
 
-### 5.3 The comment
+### 5.3 Three pages that v0.1.0 calls
+
+```diff
+-_REGISTER_GET = ('/', '/prove', '/id', '/api/login/start', '/api/login/callback',
+-                 '/api/login/session', '/api/me/activity')
++_REGISTER_GET = ('/', '/prove', '/id', '/login', '/api/login/start', '/api/login/callback',
++                 '/api/login/session', '/api/me', '/api/me/activity')
+-                  '/api/enroll/ticket', '/api/enroll', '/api/authenticate', '/api/applications')
++                  '/api/enroll/ticket', '/api/enroll', '/api/authenticate', '/api/applications', '/api/prove/lookup')
+```
+
+- **What:** opens three more register-id addresses to the public:
+  - `GET /api/me`: the My ID page reads the person's own record. It answers only to a logged-in person.
+  - `GET /login`: where register-id sends the browser when a login fails or is cancelled.
+  - `POST /api/prove/lookup`: the Prove page checks that the ID number exists before it opens the camera.
+- **Why:** the list was written for an older register-id version. v0.1.0's pages call these three addresses. Without them, a person on the public internet would log in, and then My ID would not open.
+- **Still closed:** the Desk, Staff and Admin pages, their APIs, and the old in-app face login (`/login/face`, `/api/login/face`). The Keycloak face step does not use the old ones.
+
+### 5.4 The comment
 
 ```diff
 -# Paths in dpi-register-id revision 942cb55...
 +# Paths in dpi-register-id revision 5e0b3df... (v0.1.0). /keycloak-face/ is the face script the Keycloak login page loads.
 +# People log in to register-id in its own realm, register-id (app_register_id.APP_REALM); the mosip realm's login pages stay private.
++# /login is where a failed login lands; /api/me is My ID's own record; /api/prove/lookup is the Prove page's ID check.
 ```
 
 - **Why:** records which register-id version the list matches, and why the paths changed.
@@ -405,7 +429,7 @@ The Kit lets the public reach only the addresses on this list. Everything else i
 +self.roles = {'mosip': set()}
 ```
 
-- **What:** the tests use a fake Keycloak, not a real one. It now keeps realms, and clients and roles per realm. It can create a realm, and answers "not found" (404) for a realm that does not exist.
+- **What:** the tests use a fake Keycloak, not a real one. It now keeps realms, and clients and roles per realm. It can create and update a realm, and answers "not found" (404) for a realm that does not exist.
 - **Why:** the old fake had only one realm, so it could not test where each client lands.
 
 ### 8.2 The existing test now checks both realms
@@ -430,7 +454,7 @@ The Kit lets the public reach only the addresses on this list. Everything else i
 ```
 
 - **What:** after a deploy, checks:
-  - realm `register-id` exists, is on, allows email login, and carries the mark;
+  - realm `register-id` exists, is on, allows email login, and carries the mark and the Frontend URL `https://iam.<domain>/auth`;
   - its roles are `officer` and `admin`;
   - it holds the login and admin clients;
   - `mosip` got only the ID Repo client;
@@ -438,7 +462,16 @@ The Kit lets the public reach only the addresses on this list. Everything else i
   - the app is told realm `register-id` and ID Repo realm `mosip`.
 - **Why:** this is the main promise of the change: register-id gets its own realm, and MOSIP's realm stays as it was.
 
-### 8.4 New test: a realm the Kit did not make is refused
+### 8.4 New test: an existing realm gets the Frontend URL and keeps its mark
+
+```diff
++def test_a_realm_made_before_the_frontend_url_gets_it_and_keeps_its_mark(self):
+```
+
+- **What:** starts with a realm `register-id` that the Kit made without a Frontend URL, then deploys. The realm must get the Frontend URL and keep all its other attributes, the Kit's mark included. A second deploy must change nothing.
+- **Why:** covers a realm made before this setting was added. If the update lost the mark, the next deploy would refuse the Kit's own realm.
+
+### 8.5 New test: a realm the Kit did not make is refused
 
 ```diff
 +def test_a_realm_of_the_same_name_that_is_not_ours_is_refused_before_any_change(self):
@@ -447,7 +480,7 @@ The Kit lets the public reach only the addresses on this list. Everything else i
 - **What:** creates a realm `register-id` without the Kit's mark, then deploys. The deploy must stop with `keycloak_realm_exists_and_is_not_ours`, and must have changed nothing.
 - **Why:** proves the safety check (1.9) runs before any change.
 
-### 8.5 The remove test keeps the realm
+### 8.6 The remove test keeps the realm
 
 ```diff
 -self.assertEqual(set(self.admin.clients), {'mosip-regproc-client', 'realm-management'})
@@ -463,16 +496,18 @@ The Kit lets the public reach only the addresses on this list. Everything else i
 
 ```diff
 +(reg, '/keycloak-face/register-id-face.js', 'GET'),
++(reg, '/login?notice=failed', 'GET'), (reg, '/api/me', 'GET'), (reg, '/api/prove/lookup', 'POST'),
 +(iam, '/auth/realms/register-id/protocol/openid-connect/auth?client_id=register-id', 'GET'),
 +(iam, '/auth/realms/register-id/login-actions/authenticate?session_code=x', 'POST'),
  ...
 +(iam, '/auth/realms/register-id/account/', 'GET'),
 +(iam, '/auth/realms/mosip/protocol/openid-connect/auth?client_id=register-id', 'GET'),
++(reg, '/login/face', 'GET'), (reg, '/api/login/face', 'POST'), (reg, '/api/me', 'POST'), (reg, '/api/desk/login/start', 'GET'),
 ```
 
 - **What:**
-  - Must be open: the camera script and the 2 login addresses in `register-id`.
-  - Must stay blocked: `register-id`'s account page, and the old login page in `mosip`.
+  - Must be open: the camera script, the 2 login addresses in `register-id`, and the 3 pages from 5.3.
+  - Must stay blocked: `register-id`'s account page, the old login page in `mosip`, the old in-app face login, and the staff login.
 - **Why:** checks file 5. It opens only what login needs, and closes the old `mosip` page.
 
 ---
@@ -483,10 +518,12 @@ The Kit lets the public reach only the addresses on this list. Everything else i
 
 | Test | Result |
 |---|---|
-| The patch applies on the Kit's `main` (commit `3e30ecc`, still the latest on 9 Dec 2026) | Applies, 9 files. |
-| The Kit's tests for register-id and the public list, run on Linux (`python:3.12-slim`) | 100 tests, OK. |
+| The patch applies on the Kit's `main` (commits `3e30ecc` and `405e762`; the newer one changes none of the 9 files) | Applies, 9 files. |
+| The Kit's tests for register-id and the public list, run on Linux (`python:3.12-slim` with `nginx`, its `stream` module, `openssl` and `curl`, so the public-list tests run a real nginx) | 101 tests, OK (2 skipped: they need Helm and Ruby). Without the patch: 98 tests, OK. |
+| The same tests on a copy of the Kit made for another sandbox, with the same 9 files | The patch applies; its 3 new tests pass. The same 2 tests fail there with and without the patch: that copy's config does not have the environment those tests expect. |
 | The Kit's whole test suite, with and without the patch | The same counts both times. Some Kit tests need tools a plain container lacks (for example Terraform) and fail in both runs; the patch adds no failure. |
 | The patched script against a real Keycloak 16.1.1: deploy twice, `remove`, deploy again | Realm, roles, 3 clients, `uin` mapper and permissions created; the admin client gets a token in `register-id`; a second deploy changes nothing and does not fail; a foreign environment is refused; `remove` keeps the realm. |
+| The Frontend URL, on a real Keycloak 16.1.1 reached on a different address than the Frontend URL (like the Kit's internal address) | The login form and the token use `https://iam.<domain>/auth`. A realm without it gets it, and keeps its mark. With a token from the internal address, the admin client lists users (200) and creates a user (201), as at enrolment. |
 | The Kit's chart, rendered with Helm from the patched script's settings | Uses the v0.1.0 image, `KEYCLOAK_REALM=register-id`, `IDREPO_KEYCLOAK_REALM=mosip`, the login address and the face secret. |
 | The digest in file 4 against register-id's v0.1.0 release build | The same: `sha256:2d4af3cb…`. |
 | The jar on the v0.1.0 release page | SHA-256 `62094853…afbe55`, as in the setup guide. |
