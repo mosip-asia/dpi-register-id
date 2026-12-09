@@ -57,8 +57,9 @@ Apply `docs/sandbox-kit-face-login.patch` to `mosip-asia/sandbox-kit` and merge 
 
 ## Step 2. Deploy
 
-1. Connect the WireGuard VPN ([guide](https://github.com/mosip-asia/sandbox-kit/wiki/Connect-to-Sandbox-Kit-with-WireGuard-VPN)).
-2. GitHub → `mosip-asia/sandbox-kit` → **Actions** → **Sandbox Kit application update** → **Run workflow**:
+No VPN is needed for this step: the workflow connects to the Kit by itself.
+
+1. GitHub → `mosip-asia/sandbox-kit` → **Actions** → **Sandbox Kit application update** → **Run workflow**:
 
    | Field | Value |
    |---|---|
@@ -67,11 +68,14 @@ Apply `docs/sandbox-kit-face-login.patch` to `mosip-asia/sandbox-kit` and merge 
    | chain_id | the current chain ID |
    | image_digest | leave empty: step 1 pins v0.1.0 |
 
-3. The run must end green. `deploy` makes everything in the table above.
+2. The run must end green. `deploy` makes everything in the table above.
 
 ## Step 3. Install the plug-in jar
 
-You need `kubectl` access to namespace `keycloak` on the Main cluster.
+You need:
+
+- the WireGuard VPN connected ([guide](https://github.com/mosip-asia/sandbox-kit/wiki/Connect-to-Sandbox-Kit-with-WireGuard-VPN));
+- `kubectl` access to namespace `keycloak` on the Main cluster.
 
 1. Download the jar from the [v0.1.0 release](https://github.com/mosip-asia/dpi-register-id/releases/tag/v0.1.0) and check it:
 
@@ -108,6 +112,8 @@ You need `kubectl` access to namespace `keycloak` on the Main cluster.
 **After a Keycloak restart the copied jar is gone.** Copy it again, until the Kit installs it for good (for example an init container that downloads the release file and checks the SHA-256). Keep it in `standalone/deployments`: from the `providers` folder, Keycloak 16 does not find the camera page.
 
 ## Step 4. Login flow in realm `register-id`
+
+Connect the WireGuard VPN first: the admin console and `kubectl` need it.
 
 Open `https://iam.sandboxkit.sandbox-a.dpi.ait.ac.th/auth/admin/` and sign in as the Keycloak admin. Select the realm **register-id** in the list at the top left. Every step below is in that realm.
 
