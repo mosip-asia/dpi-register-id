@@ -9,16 +9,18 @@ MOSIP's realm `mosip` keeps its own login. It only holds the client register-id 
 
 The examples use the domain `sandboxkit.sandbox-a.dpi.ait.ac.th`. If your sandbox has another domain, use yours.
 
-## Who does what
+## Steps, in order
 
-| Step | What | Who | How often |
-|---|---|---|---|
-| 1 | Merge the Kit code change | Mehul | once for v0.1.0 |
-| 2 | Deploy register-id v0.1.0 | Mehul, or Khin with Write access to `sandbox-kit` | each register-id release |
-| 3 | Install the plug-in jar in Keycloak | Keycloak admin (root) | once per plug-in version, and after a Keycloak restart until it is permanent |
-| 4 | Make the login flow in realm `register-id` | Keycloak admin | once |
-| 5 | Give the first admin the `admin` role | Khin + Keycloak admin | once |
-| 6 | Check | Khin | after each step 2 |
+| Step | What | How often |
+|---|---|---|
+| 1 | Update the Kit's deploy script (`scripts/diagnostics/app_register_id.py`) with the patch, and merge it | once for v0.1.0 |
+| 2 | Deploy register-id v0.1.0 | each register-id release |
+| 3 | Install the plug-in jar in Keycloak | once per plug-in version, and after a Keycloak restart until it is permanent |
+| 4 | Make the login flow in realm `register-id` | once |
+| 5 | Give the first admin the `admin` role | once |
+| 6 | Check | after each step 2 |
+
+Do step 1 before step 2: without the patch, the deploy still uses realm `mosip`. Do steps 3 and 4 after step 2: step 2 makes the realm and the secret that step 4 needs.
 
 ## What the deploy makes by itself (no manual work)
 
@@ -44,7 +46,7 @@ Why not by hand:
 
 Use them on your own computer and on other Keycloaks. On the Kit, use steps 1 to 5.
 
-## Step 1. Kit code (Mehul)
+## Step 1. Update the Kit's deploy script
 
 Apply `docs/sandbox-kit-face-login.patch` to `mosip-asia/sandbox-kit` and merge it. How: [sandbox-kit-face-login-changes.md](sandbox-kit-face-login-changes.md).
 
@@ -62,7 +64,7 @@ Apply `docs/sandbox-kit-face-login.patch` to `mosip-asia/sandbox-kit` and merge 
 
 3. The run must end green. `deploy` makes everything in the table above.
 
-## Step 3. Install the plug-in jar (Keycloak admin)
+## Step 3. Install the plug-in jar
 
 You need `kubectl` access to namespace `keycloak` on the Main cluster.
 
@@ -100,7 +102,7 @@ You need `kubectl` access to namespace `keycloak` on the Main cluster.
 
 **After a Keycloak restart the copied jar is gone.** Copy it again, until the Kit installs it for good (for example an init container that downloads the release file and checks the SHA-256). Keep it in `standalone/deployments`: from the `providers` folder, Keycloak 16 does not find the camera page.
 
-## Step 4. Login flow in realm `register-id` (Keycloak admin)
+## Step 4. Login flow in realm `register-id`
 
 Open `https://iam.sandboxkit.sandbox-a.dpi.ait.ac.th/auth/admin/` and sign in as the Keycloak admin. Select the realm **register-id** in the list at the top left. Every step below is in that realm.
 
