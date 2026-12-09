@@ -28,7 +28,7 @@ This chart does not create clients, roles, or secrets. The Kit creates them in t
 
 **Admin client.** Confidential client, `client_credentials` only. `keycloak.adminClientId` is the client id. `KEYCLOAK_ADMIN_CLIENT_SECRET` is the matching key in `existingSecret`. Assign only the realm-management roles `manage-users` and `view-users`. The process uses this account to create the citizen login user after enrolment (username = UIN, no password), to give and take the `officer` and `admin` realm roles from the Admin page, and to turn a login on or off from the Desk. It does not use the master realm or a password grant.
 
-**Face login.** Everyone logs in with ID number + face through a Keycloak plug-in. The plug-in, its flow binding, and the `uin` token mapper are set up on the Kit's Keycloak after deploy. Follow [kit-keycloak-setup.md](kit-keycloak-setup.md).
+**Face login.** People log in to register-id in its own Keycloak realm, `register-id`: UIN, username or email first, then face or password. The Kit deploy makes the realm and clients; the plug-in jar and the login flow are set up once on the Kit's Keycloak. Follow [kit-keycloak-setup.md](kit-keycloak-setup.md).
 
 **Login client.** This is the browser client, `keycloak.oidcClientId`. The flow is authorization code with PKCE (S256). Valid redirect URIs must include the citizen callback `https://register.<domain>/api/login/callback` and the staff callback `https://register.<domain>/api/desk/login/callback` (or set `KEYCLOAK_DESK_REDIRECT_URI`). Leave `KEYCLOAK_OIDC_CLIENT_SECRET` empty for a public PKCE client. A non-empty secret makes the token exchange send that secret.
 

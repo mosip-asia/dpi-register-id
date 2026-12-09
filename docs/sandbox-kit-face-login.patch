@@ -1,0 +1,576 @@
+diff --git a/scripts/diagnostics/app_register_id.py b/scripts/diagnostics/app_register_id.py
+index a59bb61..abafe4a 100644
+--- a/scripts/diagnostics/app_register_id.py
++++ b/scripts/diagnostics/app_register_id.py
+@@ -10,8 +10,11 @@ What it changes, and nothing else:
+   * one namespace, `register-id`, on the Main cluster: a Helm release of the vendored, digest-pinned upstream chart; a Redis for it; its Secrets; its own Istio
+     Gateway and VirtualService for `register.<environment domain>` on the existing internal ingress gateway (the support host already sends a name it does not
+     list there, and the wildcard DNS record, certificate and VPN destinations cover it);
+-  * three clients in the `mosip` realm that it creates and marks as its own: a public PKCE login client, a service client with only `manage-users` and
+-    `view-users`, and an identity client granted the `ID_REPOSITORY` and `REGISTRATION_PROCESSOR` roles. No existing client, role or secret is changed.
++  * a realm of its own, `register-id`, that it creates and marks as its own, with the realm roles `officer` and `admin`; in it, a public PKCE login client with a
++    `uin` claim and a service client with only that realm's `manage-users` and `view-users`. People log in to register-id in this realm, so the `mosip` realm's
++    login flow is never changed;
++  * one client in the `mosip` realm that it creates and marks as its own: an identity client granted the `ID_REPOSITORY` and `REGISTRATION_PROCESSOR` roles.
++    No existing client, role or secret is changed.
+ 
+ Permissions: the namespace and a namespace-only Role are created with the deployment's cluster administrator handoff; the Secrets, the Redis, the route and the
+ Helm release are made with a one-hour token of that Role, so a chart cannot create anything outside the namespace. The Keycloak administrator password stays on
+@@ -50,10 +53,13 @@ import credential_redaction
+ import diag_safety
+ 
+ APP, NAMESPACE, REDIS, SECRET, REALM = 'register-id', 'register-id', 'register-id-redis', 'register-id', 'mosip'
++APP_REALM = 'register-id'                     # people log in here; MOSIP's services keep using REALM
++APP_ROLES = ('officer', 'admin')              # the app gives these to staff
+ SOURCE = KIT / 'scripts/diagnostics/register-id'
+ LABEL_ENVIRONMENT, LABEL_OWNER = 'sandbox-kit.mosip.io/environment', 'sandbox-kit.mosip.io/app'
+ LOGIN_CLIENT, ADMIN_CLIENT, IDREPO_CLIENT = 'register-id', 'register-id-admin', 'register-id-idrepo'
+ CLIENTS = (LOGIN_CLIENT, ADMIN_CLIENT, IDREPO_CLIENT)
++APP_CLIENTS = (LOGIN_CLIENT, ADMIN_CLIENT)          # in APP_REALM; IDREPO_CLIENT stays in REALM
+ ADMIN_ROLES = ('manage-users', 'view-users')
+ IDREPO_ROLES = ('ID_REPOSITORY', 'REGISTRATION_PROCESSOR')
+ IDREPO_AUDIENCE = 'mosip-regproc-client'      # an audience MOSIP's services already accept; the identity client's token names it, and is granted the two roles above
+@@ -65,7 +71,7 @@ CHAIN = re.compile(r'chain-[0-9]{6,20}\Z')
+ # Both profiles may run the application; the orchestrator installs it by itself on RDI, and on Hackathon when public access is selected.
+ PROFILES = ('rdi-reference', 'hackathon')
+ SECRET_KEYS = ('REDIS_URL', 'APPLICATION_STORE_KEY', 'DJANGO_SECRET_KEY', 'IDREPO_CLIENT_SECRET', 'KEYCLOAK_ADMIN_CLIENT_SECRET', 'KEYCLOAK_OIDC_CLIENT_SECRET',
+-               'REGISTER_ID_OPERATOR_TOKEN', 'EMAIL_PASSWORD', 'SMTP_PASSWORD')
++               'REGISTER_ID_OPERATOR_TOKEN', 'EMAIL_PASSWORD', 'SMTP_PASSWORD', 'FACE_LOGIN_REDEEM_SECRET')
+ # What the application needs from the deployment: each is read with the administrator handoff and never changed.
+ NEEDED = {'ID Repository service': ('service', 'identity', '-n', 'idrepo'), 'UIN generator service': ('service', 'idgenerator', '-n', 'kernel'),
+           'Keycloak service': ('service', 'keycloak', '-n', 'keycloak'), 'internal ingress gateway': ('service', 'istio-ingressgateway-internal', '-n', 'istio-system')}
+@@ -113,7 +119,7 @@ def values(domain, environment, digest, manifest):
+         'cookieSecure': 'true', 'operatorRole': 'reader',
+         'mosip': {'idrepoBaseUrl': 'http://identity.idrepo', 'idgeneratorBaseUrl': 'http://idgenerator.kernel', 'inprocessFallback': 'false',
+                   'enrollSuccessLimit': '100', 'httpTimeout': '30', 'httpRetries': '2', 'httpBackoffSeconds': '0.5'},
+-        'keycloak': {'url': 'https://iam.%s/auth' % domain, 'internalUrl': 'http://keycloak.keycloak/auth', 'realm': REALM, 'idrepoClientId': IDREPO_CLIENT,
++        'keycloak': {'url': 'https://iam.%s/auth' % domain, 'internalUrl': 'http://keycloak.keycloak/auth', 'realm': APP_REALM, 'idrepoRealm': REALM, 'idrepoClientId': IDREPO_CLIENT,
+                      'adminClientId': ADMIN_CLIENT, 'oidcClientId': LOGIN_CLIENT, 'redirectUri': 'https://%s/api/login/callback' % host},
+         'email': {'provider': 'off', 'from': 'off'}, 'smtp': {'host': 'off', 'port': '587', 'user': 'off', 'starttls': 'true'},
+         'existingSecret': SECRET,
+@@ -212,7 +218,7 @@ def secret_values(existing):
+     redis_password = kept.get('REDIS_PASSWORD') or random_source.token_urlsafe(32)
+     result = {key: '' for key in SECRET_KEYS}
+     result['APPLICATION_STORE_KEY'] = kept.get('APPLICATION_STORE_KEY') or base64.urlsafe_b64encode(random_source.token_bytes(32)).decode()
+-    for key in ('DJANGO_SECRET_KEY', 'IDREPO_CLIENT_SECRET', 'KEYCLOAK_ADMIN_CLIENT_SECRET', 'REGISTER_ID_OPERATOR_TOKEN'):
++    for key in ('DJANGO_SECRET_KEY', 'IDREPO_CLIENT_SECRET', 'KEYCLOAK_ADMIN_CLIENT_SECRET', 'REGISTER_ID_OPERATOR_TOKEN', 'FACE_LOGIN_REDEEM_SECRET'):
+         result[key] = kept.get(key) or random_source.token_urlsafe(48)
+     result['REDIS_URL'] = 'redis://:%s@%s:6379/0' % (redis_password, REDIS)
+     return result, redis_password
+@@ -255,20 +261,46 @@ class Keycloak:
+         except urllib.error.HTTPError as error:
+             return error.code, None
+ 
+-    def call(self, method, path, document=None, expected=(200,)):
++    def call(self, method, path, document=None, expected=(200,), realm=REALM):
++        """An admin call in one realm. realm='' is the realms collection itself (`/admin/realms`)."""
+         body = None if document is None else json.dumps(document).encode()
+-        status, answer = self._send(method, '/admin/realms/%s%s' % (REALM, path), body)
++        where = '/admin/realms' + ('/' + realm if realm else '') + path
++        status, answer = self._send(method, where, body)
+         if status == 401:                               # the short-lived administrator token expired during a long Helm wait: sign in again, once
+             self._sign_in()
+-            status, answer = self._send(method, '/admin/realms/%s%s' % (REALM, path), body)
++            status, answer = self._send(method, where, body)
+         if status not in expected:
+             raise Refused('keycloak_%s_failed_http_%d' % (method.lower(), status))
+         return answer
+ 
+-    def client(self, client_id):
+-        rows = self.call('GET', '/clients?clientId=' + urllib.parse.quote(client_id)) or []
++    def client(self, client_id, realm=REALM):
++        rows = self.call('GET', '/clients?clientId=' + urllib.parse.quote(client_id), realm=realm) or []
+         return next((row for row in rows if row.get('clientId') == client_id), None)
+ 
++    def check_owned(self, environment):
++        """Refuses, before anything changes, an APP_REALM or a client of this tool's names that another environment or a person made."""
++        realm = self.call('GET', '', expected=(200, 404), realm=APP_REALM)
++        if realm is not None:
++            if (realm.get('attributes') or {}).get(LABEL_OWNER) != environment:
++                raise Refused('keycloak_realm_exists_and_is_not_ours')
++            for name in APP_CLIENTS:
++                self.owned(name, environment, APP_REALM)
++        self.owned(IDREPO_CLIENT, environment)
++        return realm is not None
++
++    def ensure_realm(self, environment):
++        """APP_REALM, created and marked as this tool's on the first deploy; refuses a realm of that name it did not make. Adds the app's realm roles."""
++        realm = self.call('GET', '', expected=(200, 404), realm=APP_REALM)
++        if realm is None:
++            self.call('POST', '', {'realm': APP_REALM, 'displayName': 'Register ID', 'enabled': True, 'sslRequired': 'external', 'registrationAllowed': False,
++                                   'loginWithEmailAllowed': True, 'duplicateEmailsAllowed': False, 'attributes': {LABEL_OWNER: environment}},
++                      expected=(201,), realm='')
++        elif (realm.get('attributes') or {}).get(LABEL_OWNER) != environment:
++            raise Refused('keycloak_realm_exists_and_is_not_ours')
++        for role in APP_ROLES:
++            if self.call('GET', '/roles/' + role, expected=(200, 404), realm=APP_REALM) is None:
++                self.call('POST', '/roles', {'name': role}, expected=(201,), realm=APP_REALM)
++
+     def requirements(self):
+         """The realm roles and the existing clients the deployment must already have."""
+         for role in IDREPO_ROLES:
+@@ -276,36 +308,41 @@ class Keycloak:
+         if not self.client(IDREPO_AUDIENCE) or not self.client('realm-management'):
+             raise Refused('keycloak_client_missing')
+ 
+-    def owned(self, client_id, environment):
++    def owned(self, client_id, environment, realm=REALM):
+         """The client if it exists and carries this tool's mark for this environment; refuses an unmarked client of the same name."""
+-        row = self.client(client_id)
++        row = self.client(client_id, realm)
+         if row and (row.get('attributes') or {}).get(LABEL_OWNER) != environment:
+             raise Refused('keycloak_client_exists_and_is_not_ours')
+         return row
+ 
+-    def ensure(self, client_id, environment, settings):
++    def ensure(self, client_id, environment, settings, realm=REALM):
+         wanted = dict(settings, clientId=client_id, enabled=True, protocol='openid-connect', attributes=dict(settings.get('attributes', {}), **{LABEL_OWNER: environment}))
+-        row = self.owned(client_id, environment)
++        row = self.owned(client_id, environment, realm)
+         if row:
+-            self.call('PUT', '/clients/' + row['id'], dict(row, **wanted), expected=(204,))
++            self.call('PUT', '/clients/' + row['id'], dict(row, **wanted), expected=(204,), realm=realm)
+         else:
+-            self.call('POST', '/clients', wanted, expected=(201,))
+-        return self.client(client_id)['id']
++            self.call('POST', '/clients', wanted, expected=(201,), realm=realm)
++        return self.client(client_id, realm)['id']
+ 
+     def ensure_clients(self, environment, domain, admin_secret, identity_secret):
+         origin = 'https://register.' + domain
+-        for name in CLIENTS:
+-            self.owned(name, environment)                       # refuse before changing any of them
+-        self.ensure(LOGIN_CLIENT, environment, {'publicClient': True, 'standardFlowEnabled': True, 'directAccessGrantsEnabled': False, 'implicitFlowEnabled': False,
+-                                                'serviceAccountsEnabled': False, 'redirectUris': [origin + '/api/login/callback'], 'webOrigins': [origin],
+-                                                'attributes': {'pkce.code.challenge.method': 'S256'}})
++        self.check_owned(environment)                           # refuse before changing any of them
++        self.ensure_realm(environment)
++        login = self.ensure(LOGIN_CLIENT, environment, {'publicClient': True, 'standardFlowEnabled': True, 'directAccessGrantsEnabled': False, 'implicitFlowEnabled': False,
++                                                'serviceAccountsEnabled': False, 'redirectUris': [origin + '/api/login/callback', origin + '/api/desk/login/callback'], 'webOrigins': [origin],
++                                                'attributes': {'pkce.code.challenge.method': 'S256'}}, APP_REALM)
++        uin = {'name': 'uin', 'protocol': 'openid-connect', 'protocolMapper': 'oidc-usermodel-attribute-mapper',
++               'config': {'user.attribute': 'uin', 'claim.name': 'uin', 'jsonType.label': 'String', 'id.token.claim': 'true', 'access.token.claim': 'true',
++                          'userinfo.token.claim': 'true', 'multivalued': 'false'}}
++        if not any(row.get('name') == uin['name'] for row in self.call('GET', '/clients/%s/protocol-mappers/models' % login, realm=APP_REALM) or []):
++            self.call('POST', '/clients/%s/protocol-mappers/models' % login, uin, expected=(201,), realm=APP_REALM)
+         service = {'publicClient': False, 'standardFlowEnabled': False, 'directAccessGrantsEnabled': False, 'implicitFlowEnabled': False,
+                    'serviceAccountsEnabled': True, 'fullScopeAllowed': True}
+-        administration = self.ensure(ADMIN_CLIENT, environment, dict(service, secret=admin_secret))
+-        management = self.client('realm-management')
+-        user = self.call('GET', '/clients/%s/service-account-user' % administration)
+-        roles = [self.call('GET', '/clients/%s/roles/%s' % (management['id'], role)) for role in ADMIN_ROLES]
+-        self.call('POST', '/users/%s/role-mappings/clients/%s' % (user['id'], management['id']), roles, expected=(204,))
++        administration = self.ensure(ADMIN_CLIENT, environment, dict(service, secret=admin_secret), APP_REALM)
++        management = self.client('realm-management', APP_REALM)
++        user = self.call('GET', '/clients/%s/service-account-user' % administration, realm=APP_REALM)
++        roles = [self.call('GET', '/clients/%s/roles/%s' % (management['id'], role), realm=APP_REALM) for role in ADMIN_ROLES]
++        self.call('POST', '/users/%s/role-mappings/clients/%s' % (user['id'], management['id']), roles, expected=(204,), realm=APP_REALM)
+         identity = self.ensure(IDREPO_CLIENT, environment, dict(service, secret=identity_secret))
+         mapper = {'name': 'mosip-audience', 'protocol': 'openid-connect', 'protocolMapper': 'oidc-audience-mapper',
+                   'config': {'included.client.audience': IDREPO_AUDIENCE, 'access.token.claim': 'true', 'id.token.claim': 'false'}}
+@@ -315,11 +352,14 @@ class Keycloak:
+         self.call('POST', '/users/%s/role-mappings/realm' % user['id'], [self.call('GET', '/roles/' + role) for role in IDREPO_ROLES], expected=(204,))
+ 
+     def remove_clients(self, environment):
+-        rows = [self.owned(name, environment) for name in CLIENTS]
+-        for row in rows:
++        """Deletes the three clients. The realm APP_REALM stays: deleting it would delete every person's login account. A later deploy reuses it."""
++        app_realm = self.check_owned(environment)
++        rows = [(self.owned(name, environment, APP_REALM) if app_realm else None, APP_REALM) for name in APP_CLIENTS]
++        rows.append((self.owned(IDREPO_CLIENT, environment), REALM))
++        for row, realm in rows:
+             if row:
+-                self.call('DELETE', '/clients/' + row['id'], expected=(204,))
+-        return sum(1 for row in rows if row)
++                self.call('DELETE', '/clients/' + row['id'], expected=(204,), realm=realm)
++        return sum(1 for row, _ in rows if row)
+ 
+ 
+ # --- the cluster --------------------------------------------------------------------------------------------------------------------
+@@ -528,8 +568,7 @@ def deploy(cluster, keycloak, environment, domain, values_file, manifest, *, ope
+     """Install or upgrade the release from the vendored chart and the values file whose rendering was verified."""
+     requirements(cluster)
+     keycloak.requirements()
+-    for name in CLIENTS:
+-        keycloak.owned(name, environment)
++    keycloak.check_owned(environment)
+     cluster.prepare_deployer(environment)                      # refuses a foreign namespace before anything changes
+     application, redis_password = secret_values(cluster.existing_secrets())
+     cluster.live = tuple(value for value in application.values() if value) + (redis_password,)
+@@ -555,8 +594,7 @@ def rollback(cluster, environment, domain, *, opener=urllib.request.urlopen, sle
+ 
+ def remove(cluster, keycloak, environment):
+     present = cluster.namespace(environment) is not None
+-    for name in CLIENTS:
+-        keycloak.owned(name, environment)                       # refuse before removing anything
++    keycloak.check_owned(environment)                           # refuse before removing anything
+     if present:
+         cluster.prepare_deployer(environment)
+         cluster.helm('uninstall', APP, '--ignore-not-found', '--wait', '--timeout', '3m')
+@@ -713,8 +751,7 @@ def main(argv=None):
+                 summary['installed'] = cluster.namespace(args.environment) is not None
+                 api = keycloak()
+                 api.requirements()
+-                for name in CLIENTS:
+-                    api.owned(name, args.environment)
++                api.check_owned(args.environment)
+                 summary['result'] = 'ready'
+             elif args.operation == 'deploy' and args.if_absent and cluster.namespace(args.environment) is not None and APP in state(cluster)['deployments']:
+                 summary['result'] = 'already_installed'        # a lifecycle run never replaces the image someone chose
+diff --git a/scripts/diagnostics/register-id/chart/templates/deployment.yaml b/scripts/diagnostics/register-id/chart/templates/deployment.yaml
+index 2f474e9..0ad0987 100644
+--- a/scripts/diagnostics/register-id/chart/templates/deployment.yaml
++++ b/scripts/diagnostics/register-id/chart/templates/deployment.yaml
+@@ -92,10 +92,18 @@ spec:
+               value: {{ required "keycloak.adminClientId is required" .Values.keycloak.adminClientId | quote }}
+             - name: IDREPO_CLIENT_ID
+               value: {{ required "keycloak.idrepoClientId is required" .Values.keycloak.idrepoClientId | quote }}
++            {{- if .Values.keycloak.idrepoRealm }}
++            - name: IDREPO_KEYCLOAK_REALM
++              value: {{ .Values.keycloak.idrepoRealm | quote }}
++            {{- end }}
+             - name: KEYCLOAK_OIDC_CLIENT_ID
+               value: {{ required "keycloak.oidcClientId is required" .Values.keycloak.oidcClientId | quote }}
+             - name: KEYCLOAK_OIDC_REDIRECT_URI
+               value: {{ required "keycloak.redirectUri is required" .Values.keycloak.redirectUri | quote }}
++            {{- if .Values.keycloak.deskRedirectUri }}
++            - name: KEYCLOAK_DESK_REDIRECT_URI
++              value: {{ .Values.keycloak.deskRedirectUri | quote }}
++            {{- end }}
+             - name: REGISTER_ID_COOKIE_SECURE
+               value: {{ required "cookieSecure is required" .Values.cookieSecure | quote }}
+             - name: REGISTER_ID_OPERATOR_ROLE
+@@ -113,7 +121,7 @@ spec:
+             - name: SMTP_STARTTLS
+               value: {{ required "smtp.starttls is required" .Values.smtp.starttls | quote }}
+             {{- $secretName := required "existingSecret is required" .Values.existingSecret }}
+-            {{- range $key := list "REDIS_URL" "APPLICATION_STORE_KEY" "DJANGO_SECRET_KEY" "IDREPO_CLIENT_SECRET" "KEYCLOAK_ADMIN_CLIENT_SECRET" "KEYCLOAK_OIDC_CLIENT_SECRET" "REGISTER_ID_OPERATOR_TOKEN" "EMAIL_PASSWORD" "SMTP_PASSWORD" }}
++            {{- range $key := list "REDIS_URL" "APPLICATION_STORE_KEY" "DJANGO_SECRET_KEY" "IDREPO_CLIENT_SECRET" "KEYCLOAK_ADMIN_CLIENT_SECRET" "KEYCLOAK_OIDC_CLIENT_SECRET" "REGISTER_ID_OPERATOR_TOKEN" "EMAIL_PASSWORD" "SMTP_PASSWORD" "FACE_LOGIN_REDEEM_SECRET" }}
+             - name: {{ $key }}
+               valueFrom:
+                 secretKeyRef:
+diff --git a/scripts/diagnostics/register-id/chart/values.yaml b/scripts/diagnostics/register-id/chart/values.yaml
+index e02bae2..571354b 100644
+--- a/scripts/diagnostics/register-id/chart/values.yaml
++++ b/scripts/diagnostics/register-id/chart/values.yaml
+@@ -45,7 +45,7 @@ allowedHosts: ""
+ fastapiWorkers: ""
+ ## true or false. The app does not infer this from ENVIRONMENT.
+ cookieSecure: ""
+-## reader or custodian.
++## reader, officer, or admin. See docs/access.md. reader is the usual automation role.
+ operatorRole: ""
+ 
+ ## Non-secret MOSIP endpoints. Secrets stay in existingSecret.
+@@ -72,6 +72,9 @@ keycloak:
+   oidcClientId: ""
+   ## https://register.<domain>/api/login/callback
+   redirectUri: ""
++  ## https://register.<domain>/api/desk/login/callback — derived from redirectUri when empty.
++  ## Staff log in here with ID number + face. It must be a redirect URI of oidcClientId.
++  deskRedirectUri: ""
+ 
+ ## Mail. Required. Use off to leave the container value empty, which skips sending.
+ ## A real provider, sender, host, or user is passed through unchanged.
+@@ -90,7 +93,10 @@ smtp:
+ ## REDIS_URL, APPLICATION_STORE_KEY, DJANGO_SECRET_KEY,
+ ## IDREPO_CLIENT_SECRET, KEYCLOAK_ADMIN_CLIENT_SECRET,
+ ## KEYCLOAK_OIDC_CLIENT_SECRET, REGISTER_ID_OPERATOR_TOKEN,
+-## EMAIL_PASSWORD, SMTP_PASSWORD
++## EMAIL_PASSWORD, SMTP_PASSWORD,
++## FACE_LOGIN_REDEEM_SECRET (shared with the Keycloak face-login plug-in's
++## "Redeem secret"; Keycloak sends it when it redeems a face-login code. Required
++## and non-empty for face login.)
+ existingSecret: ""
+ 
+ ## Extra environment entries, each {name, value} or {name, valueFrom}.
+diff --git a/scripts/diagnostics/register-id/source-manifest.json b/scripts/diagnostics/register-id/source-manifest.json
+index df8c8c3..c2e2704 100644
+--- a/scripts/diagnostics/register-id/source-manifest.json
++++ b/scripts/diagnostics/register-id/source-manifest.json
+@@ -2,14 +2,14 @@
+   "schema_version": 1,
+   "source": {
+     "repository": "https://github.com/mosip-asia/dpi-register-id",
+-    "commit": "942cb55876da4fb6bbf926283b6ae2254f3a67c3",
++    "commit": "5e0b3df5df1fc5d79a9b277b6a361b0a68d15074",
+     "path": "helm/register-id",
+     "license": "MIT (LICENSE beside this file)"
+   },
+   "image": {
+     "repository": "ghcr.io/mosip-asia/dpi-register-id",
+-    "digest": "sha256:7f1784eb271455c36476b9fee2816588f5e43e8e00325d4a5719664340fbbb47",
+-    "revision": "942cb55876da4fb6bbf926283b6ae2254f3a67c3"
++    "digest": "sha256:2d4af3cb6d74bc327a44143a90dbc1341e5f0e2a6c06bcb040f62a0122b1b4ea",
++    "revision": "5e0b3df5df1fc5d79a9b277b6a361b0a68d15074"
+   },
+   "redis": {
+     "image": "docker.io/library/redis@sha256:c1e88455c85225310bbea54816e9c3f4b5295815e6dbf80c34d40afc6df28275",
+@@ -27,8 +27,8 @@
+     "chart/README.md": "5b2ad3ace37ecf51d6d786ca9f263f4ed906635e923613ed313e0e30cf19d449",
+     "chart/templates/NOTES.txt": "90e543e68bade975913830259ada85ee7f36aaaa8d8c1233a06f391540109359",
+     "chart/templates/_helpers.tpl": "d9808b7085964765d226e22a9c68d2d9ace463f71644a8e4c367502b3edeba49",
+-    "chart/templates/deployment.yaml": "9239c3040b6bba9b0db81d39f7a30c1f70b9bd41f6e3d655cf7e097ab0825810",
++    "chart/templates/deployment.yaml": "9eb2e1db38e0cc250046f0ad1fa2bac19b132140384455d999ab14a0caaa9717",
+     "chart/templates/service.yaml": "e730b47533d5ef1ec12ecc6b2755cb43291428393c81bfb5b8d922d37396b746",
+-    "chart/values.yaml": "e1e1c0cd93523bc3eb798cf780e504d49b8a43525ca7db301d63b9e8da72fbb6"
++    "chart/values.yaml": "f28bcc188bd53c716222f7f3b6ff5fefc23aa6d40e146226529577d537ac4247"
+   }
+ }
+diff --git a/scripts/operations/public_access_routes.py b/scripts/operations/public_access_routes.py
+index 9609c87..e096d49 100644
+--- a/scripts/operations/public_access_routes.py
++++ b/scripts/operations/public_access_routes.py
+@@ -13,22 +13,23 @@ REGISTER_ID_REPOSITORY = 'ghcr.io/mosip-asia/dpi-register-id'
+ _REGISTER_IMAGE = re.compile(re.escape(REGISTER_ID_REPOSITORY) + r'@sha256:[0-9a-f]{64}\Z')
+ _LABEL = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z')
+ 
+-# Paths in dpi-register-id revision 942cb55876da4fb6bbf926283b6ae2254f3a67c3.
++# Paths in dpi-register-id revision 5e0b3df5df1fc5d79a9b277b6a361b0a68d15074 (v0.1.0). /keycloak-face/ is the face script the Keycloak login page loads.
++# People log in to register-id in its own realm, register-id (app_register_id.APP_REALM); the mosip realm's login pages stay private.
+ # The desk UI and its audit, citizens, reports, checks and staff APIs are omitted.
+ _REGISTER_GET = ('/', '/prove', '/id', '/api/login/start', '/api/login/callback',
+                  '/api/login/session', '/api/me/activity')
+ _REGISTER_POST = ('/api/login/logout', '/api/attempts', '/api/face/challenge',
+                   '/api/enroll/ticket', '/api/enroll', '/api/authenticate', '/api/applications')
+-_REGISTER_PREFIX = ('/enroll/', '/prove/', '/id/', '/assets/', '/models/')
++_REGISTER_PREFIX = ('/enroll/', '/prove/', '/id/', '/assets/', '/models/', '/keycloak-face/')
+ _REGISTER_LOCATIONS = (tuple(('=', path, 'GET') for path in _REGISTER_GET) +
+                        tuple(('=', path, 'POST') for path in _REGISTER_POST) +
+                        tuple(('^~', path, 'GET') for path in _REGISTER_PREFIX) +
+                        (('~', r'^/api/me/activity/[A-Za-z0-9_-]+/not-me$', 'POST'),))
+ _AUTH_POLICIES = {
+     'mosip-keycloak': ('iam', (
+-        ('=', '/auth/realms/mosip/protocol/openid-connect/auth', 'GET'),
+-        ('=', '/auth/realms/mosip/login-actions/authenticate', 'GET POST'),
+-        ('=', '/auth/realms/mosip/login-actions/required-action', 'GET POST'),
++        ('=', '/auth/realms/register-id/protocol/openid-connect/auth', 'GET'),
++        ('=', '/auth/realms/register-id/login-actions/authenticate', 'GET POST'),
++        ('=', '/auth/realms/register-id/login-actions/required-action', 'GET POST'),
+         ('^~', '/auth/resources/', 'GET'),
+     )),
+ }
+diff --git a/scripts/operations/public_entry_probe.py b/scripts/operations/public_entry_probe.py
+index b6bf113..3d3311f 100644
+--- a/scripts/operations/public_entry_probe.py
++++ b/scripts/operations/public_entry_probe.py
+@@ -35,7 +35,7 @@ def verify(domain, *, resolve=socket.getaddrinfo, run=subprocess.run, connect=so
+             continue
+         if any(ipaddress.ip_address(item[4][0]).is_global for item in answers):
+             raise ValueError('A private site has a publicly routable DNS answer')
+-    auth = '/auth/realms/mosip/protocol/openid-connect/auth?' + urlencode({
++    auth = '/auth/realms/register-id/protocol/openid-connect/auth?' + urlencode({
+         'client_id': 'register-id', 'response_type': 'code', 'scope': 'openid',
+         'redirect_uri': 'https://' + hosts[0] + '/api/login/callback',
+         'code_challenge': 'a' * 43, 'code_challenge_method': 'S256'})
+diff --git a/scripts/operations/reference_capacity.py b/scripts/operations/reference_capacity.py
+index f6fdb74..07b4802 100644
+--- a/scripts/operations/reference_capacity.py
++++ b/scripts/operations/reference_capacity.py
+@@ -353,7 +353,7 @@ def verify_isolated_listener(review, commands):
+ 
+     ssh, address = _publication_ssh(review)
+     register, iam = (f'{label}.{PUB["domain"]}' for label in ('register', 'iam'))
+-    auth = '/auth/realms/mosip/protocol/openid-connect/auth?' + urlencode({
++    auth = '/auth/realms/register-id/protocol/openid-connect/auth?' + urlencode({
+         'client_id': 'register-id', 'response_type': 'code', 'scope': 'openid',
+         'redirect_uri': f'https://{register}/api/login/callback',
+         'code_challenge': 'a' * 43, 'code_challenge_method': 'S256',
+diff --git a/tests/test_app_register_id.py b/tests/test_app_register_id.py
+index 0a9c67f..77ac128 100644
+--- a/tests/test_app_register_id.py
++++ b/tests/test_app_register_id.py
+@@ -81,9 +81,11 @@ class Tools:
+ 
+ 
+ class Admin:
+-    """Enough of Keycloak's admin API, keyed by client ID."""
++    """Enough of Keycloak's admin API: realms, and in each realm its clients keyed by client ID."""
+     def __init__(self):
+-        self.clients = {name: {'id': 'c-' + name, 'clientId': name} for name in ('mosip-regproc-client', 'realm-management')}
++        self.realms = {'mosip': {'realm': 'mosip'}}
++        self.clients = {'mosip': {name: {'id': 'c-' + name, 'clientId': name} for name in ('mosip-regproc-client', 'realm-management')}}
++        self.roles = {'mosip': set()}                 # the mosip realm answers any role, like the deployment's
+         self.calls, self.client_roles, self.realm_roles, self.mappers = [], [], [], []
+ 
+     def __call__(self, request, timeout=None):
+@@ -93,38 +95,58 @@ class Admin:
+         body = request.data
+         if path.endswith('/protocol/openid-connect/token'):
+             return self.answer(200, {'access_token': 't'})
+-        path = path.replace('/admin/realms/mosip', '')
++        if path == '/admin/realms' and method == 'POST':
++            item = json.loads(body)
++            self.realms[item['realm']] = item
++            self.clients[item['realm']] = {'realm-management': {'id': 'c-realm-management', 'clientId': 'realm-management'}}
++            self.roles[item['realm']] = set()
++            return self.answer(201, None)
++        realm, _, rest = path.removeprefix('/admin/realms/').partition('/')
++        path = '/' + rest if rest else ''
++        if realm not in self.realms:
++            return self.answer(404, None)
++        clients = self.clients[realm]
++        if path == '':
++            return self.answer(200, self.realms[realm])
+         if method == 'GET' and path == '/clients':
+             wanted = urllib.parse.parse_qs(url.query)['clientId'][0]
+-            return self.answer(200, [self.clients[wanted]] if wanted in self.clients else [])
++            return self.answer(200, [clients[wanted]] if wanted in clients else [])
+         if method == 'POST' and path == '/clients':
+             item = json.loads(body)
+-            self.clients[item['clientId']] = dict(item, id='c-' + item['clientId'])
++            clients[item['clientId']] = dict(item, id='c-' + item['clientId'])
+             return self.answer(201, None)
+         if path.endswith('/protocol-mappers/models'):
+             if method == 'GET':
+-                return self.answer(200, [m for c, m in self.mappers if c == path.split('/')[2]])
+-            self.mappers.append((path.split('/')[2], json.loads(body)))
++                return self.answer(200, [m for r, c, m in self.mappers if (r, c) == (realm, path.split('/')[2])])
++            self.mappers.append((realm, path.split('/')[2], json.loads(body)))
+             return self.answer(201, None)
+         if method == 'PUT':
+             item = json.loads(body)
+-            self.clients[item['clientId']] = item
++            clients[item['clientId']] = item
+             return self.answer(204, None)
+         if method == 'DELETE':
+             ident = path.rsplit('/', 1)[1]
+-            self.clients = {k: v for k, v in self.clients.items() if v['id'] != ident}
++            self.clients[realm] = {k: v for k, v in clients.items() if v['id'] != ident}
+             return self.answer(204, None)
+         if path.endswith('/service-account-user'):
+             return self.answer(200, {'id': 'user-of-' + path.split('/')[2]})
+-        if '/roles/' in path:
++        if method == 'POST' and path == '/roles':
++            self.roles[realm].add(json.loads(body)['name'])
++            return self.answer(201, None)
++        if path.startswith('/roles/'):
++            name = path.rsplit('/', 1)[1]
++            if realm != 'mosip' and name not in self.roles[realm]:
++                return self.answer(404, None)
++            return self.answer(200, {'id': name, 'name': name})
++        if '/clients/' in path and '/roles/' in path:
+             return self.answer(200, {'id': path.rsplit('/', 1)[1], 'name': path.rsplit('/', 1)[1]})
+         if path.endswith('/role-mappings/realm'):
+             self.realm_roles += [(path.split('/')[2], role['name']) for role in json.loads(body)]
+             return self.answer(204, None)
+         if '/role-mappings/clients/' in path:
+-            self.client_roles += [(path.split('/')[2], role['name']) for role in json.loads(body)]
++            self.client_roles += [(realm, path.split('/')[2], role['name']) for role in json.loads(body)]
+             return self.answer(204, None)
+-        raise AssertionError((method, path))
++        raise AssertionError((method, realm, path))
+ 
+     @staticmethod
+     def answer(status, document):
+@@ -260,21 +282,45 @@ class Operations(unittest.TestCase):
+ 
+     def test_three_dedicated_clients_with_only_their_roles_and_no_existing_client_changed(self):
+         self.deploy()
+-        self.assertFalse(self.admin.clients['register-id']['directAccessGrantsEnabled'])
+-        self.assertEqual(self.admin.clients['register-id']['redirectUris'], ['https://register.e1.example.org/api/login/callback'])
+-        self.assertEqual(sorted(self.admin.client_roles), [('user-of-c-register-id-admin', 'manage-users'), ('user-of-c-register-id-admin', 'view-users')])
++        login, admin, idrepo = (self.admin.clients[realm][name] for realm, name in (('register-id', 'register-id'), ('register-id', 'register-id-admin'),
++                                                                                        ('mosip', 'register-id-idrepo')))
++        self.assertFalse(login['directAccessGrantsEnabled'])
++        self.assertEqual(login['redirectUris'], ['https://register.e1.example.org/api/login/callback', 'https://register.e1.example.org/api/desk/login/callback'])
++        self.assertEqual(sorted(self.admin.client_roles), [('register-id', 'user-of-c-register-id-admin', 'manage-users'),
++                                                            ('register-id', 'user-of-c-register-id-admin', 'view-users')])
+         self.assertEqual(sorted(self.admin.realm_roles), [('user-of-c-register-id-idrepo', 'ID_REPOSITORY'), ('user-of-c-register-id-idrepo', 'REGISTRATION_PROCESSOR')])
+-        self.assertEqual([m['config']['included.client.audience'] for _, m in self.admin.mappers], ['mosip-regproc-client'])
++        self.assertEqual(sorted((r, m['name']) for r, _, m in self.admin.mappers), [('mosip', 'mosip-audience'), ('register-id', 'uin')])
++        self.assertEqual(next(m for _, _, m in self.admin.mappers if m['name'] == 'mosip-audience')['config']['included.client.audience'], 'mosip-regproc-client')
+         changed = [path for method, path in self.admin.calls if method != 'GET' and 'mosip-regproc-client' in path]
+         self.assertEqual(changed, [])
+         data = {k: base64.b64decode(v).decode() for k, v in self.tools.secret.items()}
+         self.assertEqual(set(data), set(app.SECRET_KEYS))
+-        self.assertEqual(data['IDREPO_CLIENT_SECRET'], self.admin.clients['register-id-idrepo']['secret'])
+-        self.assertEqual(data['KEYCLOAK_ADMIN_CLIENT_SECRET'], self.admin.clients['register-id-admin']['secret'])
++        self.assertEqual(data['IDREPO_CLIENT_SECRET'], idrepo['secret'])
++        self.assertEqual(data['KEYCLOAK_ADMIN_CLIENT_SECRET'], admin['secret'])
+         self.assertNotIn('pw', data.values())
+         command_lines = ' '.join(' '.join(rest) for _, _, rest, _ in self.tools.calls)
+         self.assertFalse(any(value and value in command_lines for value in data.values()))
+ 
++    def test_people_log_in_to_a_realm_of_its_own_and_the_mosip_realm_gets_only_the_identity_client(self):
++        self.deploy()
++        realm = self.admin.realms['register-id']
++        self.assertEqual((realm['enabled'], realm['loginWithEmailAllowed'], realm['attributes'][app.LABEL_OWNER]), (True, True, ENVIRONMENT))
++        self.assertEqual(self.admin.roles['register-id'], {'officer', 'admin'})
++        self.assertEqual(set(self.admin.clients['register-id']), {'realm-management', 'register-id', 'register-id-admin'})
++        self.assertEqual(set(self.admin.clients['mosip']), {'mosip-regproc-client', 'realm-management', 'register-id-idrepo'})
++        mosip_writes = {path for method, path in self.admin.calls if method != 'GET' and path.startswith('/admin/realms/mosip/')}
++        self.assertTrue(all('c-register-id-idrepo' in path or path == '/admin/realms/mosip/clients' for path in mosip_writes), mosip_writes)
++        self.assertFalse(any(method != 'GET' and (path.startswith('/admin/realms/mosip/roles') or 'authentication' in path) for method, path in self.admin.calls))
++        values = app.values(DOMAIN, ENVIRONMENT, self.manifest['image']['digest'], self.manifest)['keycloak']
++        self.assertEqual((values['realm'], values['idrepoRealm']), ('register-id', 'mosip'))
++
++    def test_a_realm_of_the_same_name_that_is_not_ours_is_refused_before_any_change(self):
++        self.admin.realms['register-id'] = {'realm': 'register-id', 'attributes': {}}
++        self.admin.clients['register-id'], self.admin.roles['register-id'] = {}, set()
++        with self.assertRaisesRegex(app.Refused, 'realm_exists_and_is_not_ours'):
++            self.deploy()
++        self.assertEqual([c for c in self.admin.calls if c[0] != 'GET' and not c[1].endswith('/token')], [])
++
+     def test_an_upgrade_keeps_the_secrets_and_a_rollback_returns_to_the_previous_good_revision(self):
+         self.deploy()
+         before, mappers = dict(self.tools.secret), len(self.admin.mappers)
+@@ -299,14 +345,17 @@ class Operations(unittest.TestCase):
+         with self.assertRaisesRegex(app.Refused, 'namespace_exists_and_is_not_ours'):
+             self.deploy()
+         self.tools.namespace = None
++        self.admin.realms['register-id'] = {'realm': 'register-id', 'attributes': {app.LABEL_OWNER: ENVIRONMENT}}
++        self.admin.clients['register-id'], self.admin.roles['register-id'] = {}, set()
+         for name in app.CLIENTS:
++            realm = 'mosip' if name == app.IDREPO_CLIENT else 'register-id'
+             with self.subTest(name):
+-                self.admin.clients[name] = {'id': 'x', 'clientId': name, 'attributes': {app.LABEL_OWNER: 'another-environment'}}
++                self.admin.clients[realm][name] = {'id': 'x', 'clientId': name, 'attributes': {app.LABEL_OWNER: 'another-environment'}}
+                 with self.assertRaisesRegex(app.Refused, 'client_exists_and_is_not_ours'):
+                     self.deploy()
+                 with self.assertRaisesRegex(app.Refused, 'client_exists_and_is_not_ours'):
+                     app.remove(self.cluster(), self.keycloak(), ENVIRONMENT)
+-                del self.admin.clients[name]
++                del self.admin.clients[realm][name]
+         self.assertEqual([c for c in self.tools.calls if c[2][0] in ('apply', 'delete', 'upgrade', 'uninstall')], [])
+         self.assertEqual([c for c in self.admin.calls if c[0] != 'GET' and not c[1].endswith('/token')], [])
+ 
+@@ -319,7 +368,9 @@ class Operations(unittest.TestCase):
+         self.deploy()
+         result = app.remove(self.cluster(), self.keycloak(), ENVIRONMENT)
+         self.assertEqual((result['namespace_removed'], result['keycloak_clients_removed'], result['namespace_present_after']), (True, 3, False))
+-        self.assertEqual(set(self.admin.clients), {'mosip-regproc-client', 'realm-management'})
++        self.assertEqual(set(self.admin.clients['mosip']), {'mosip-regproc-client', 'realm-management'})
++        self.assertEqual(set(self.admin.clients['register-id']), {'realm-management'})
++        self.assertIn('register-id', self.admin.realms)         # the realm and its people stay
+         self.assertTrue(any(rest[0] == 'uninstall' for binary, _, rest, _ in self.tools.calls if binary == 'helm'))
+         self.assertEqual([rest[2] for _, _, rest, _ in self.tools.calls if rest[:2] == ('delete', 'namespace')], [app.NAMESPACE])
+         again = app.remove(self.cluster(), self.keycloak(), ENVIRONMENT)
+diff --git a/tests/test_public_access_routes.py b/tests/test_public_access_routes.py
+index cfdf3a1..88d8be6 100644
+--- a/tests/test_public_access_routes.py
++++ b/tests/test_public_access_routes.py
+@@ -327,10 +327,10 @@ http {{
+ 
+     def test_resident_login_and_assets_are_routed(self):
+         reg, iam = 'register.env.example.org', 'iam.env.example.org'
+-        for host, path, method in [(reg, '/', 'GET'), (reg, '/models/model.json', 'GET'),
++        for host, path, method in [(reg, '/', 'GET'), (reg, '/models/model.json', 'GET'), (reg, '/keycloak-face/register-id-face.js', 'GET'),
+                                    (reg, '/api/enroll', 'POST'), (reg, '/api/login/start', 'GET'),
+-                                   (iam, '/auth/realms/mosip/protocol/openid-connect/auth?client_id=register-id', 'GET'),
+-                                   (iam, '/auth/realms/mosip/login-actions/authenticate?session_code=x', 'POST'),
++                                   (iam, '/auth/realms/register-id/protocol/openid-connect/auth?client_id=register-id', 'GET'),
++                                   (iam, '/auth/realms/register-id/login-actions/authenticate?session_code=x', 'POST'),
+                                    (iam, '/auth/resources/a/login/theme.css', 'GET')]:
+             with self.subTest(host=host, path=path):
+                 self.assertEqual(self.request(host, host, path, method), 204)
+@@ -344,7 +344,8 @@ http {{
+                                    (reg, '/assets/%252e%252e/api/staff', 'GET'), (reg, '/assets/../api/staff', 'GET'),
+                                    (iam, '/auth/admin/', 'GET'), (iam, '/auth/realms/master/', 'GET'),
+                                    (iam, '/auth/realms/mosip/login-actions/registration', 'GET'),
+-                                   (iam, '/auth/realms/mosip/account/', 'GET'), (reg, '/api/enroll', 'GET')]:
++                                   (iam, '/auth/realms/mosip/account/', 'GET'), (iam, '/auth/realms/register-id/account/', 'GET'),
++                                   (iam, '/auth/realms/mosip/protocol/openid-connect/auth?client_id=register-id', 'GET'), (reg, '/api/enroll', 'GET')]:
+             with self.subTest(host=host, path=path):
+                 self.assertIn(self.request(host, host, path, method), (400, 403, 404, 405))
+         self.assertIn(self.request(reg, 'kibana.env.example.org', '/'), (400, 421))
